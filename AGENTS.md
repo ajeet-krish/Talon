@@ -1,81 +1,31 @@
-# Talon FlightLab
+# Talon Agent Guide
 
-Drone autopilot simulator: a Rust GNC core (RK4 dynamics, Dryden wind, cascaded PID, 15-state MEKF, NLGL guidance, reactive obstacle avoidance, waypoint mission, phase state machine, sensors, motors, and the SIL runner) that runs natively and in the browser through wasm-bindgen, with Python simulation and analysis tooling, and a React 19 + react-three-fiber web tool that replays, inspects, and flies live runs. The autopilot lives in `core/` and nowhere else: the browser (`wasm/`) and Python (`bindings/`, a PyO3 extension) are thin wrappers over it. The web app owns the repository root; the Python package, simulations, and tests live in `python/`.
+Talon is a native Blood (`0.0.22`) robotics and drone simulation platform.
 
-## Quick Commands
+## Blood Language Conventions
 
-```bash
-# Rust core (the autopilot), from the repository root
-cargo test -p talon-core                           # native GNC tests
-cargo test -p talon-wasm                           # wasm-binding tests, run natively
-cargo test -p talon-py                             # binding-level marshalling tests
-./wasm/build.sh                                    # -> src/wasm-rust/talon_core.js + _bg.wasm
+- Manifest: `package.blood` (`package.lock` pins verified dependencies).
+- Source files: `.blood` under `src/`. Tests live in `*_tests.blood` or inline `test "..."` blocks.
+- No `import` keyword: reference symbols by full module path (for example `std.text.trim`, `ui.View`, `ui.canvas.Ctx`).
+- Typed effects: pure simulation kernel functions avoid I/O capabilities (`needs`), while CLI and UI entrypoints provide host capabilities via `provide { ... }`.
+- Run `blood check` and `blood test` after every edit. Use `blood guide` and `blood guide std` for language and stdlib references.
 
-# Python harness
-uv sync                                            # Python environment (.venv)
-./bindings/build.sh                                # -> python/talon/_core<EXT_SUFFIX>
-uv run pytest python/tests/ -q                     # pytest suites
-uv run python python/sims/run_all.py               # validation driver (recorded data is frozen)
+## Architecture Boundaries
 
-# Web app (from the repository root)
-npm install
-npm run dev                                        # vite dev server, base /Talon/ (localhost:5173/Talon/)
-npm run build                                      # typecheck + production build into dist/
-npm test                                           # vitest unit tests
-npm run smoke:wasm                                 # headless live-run check against src/wasm-rust
-scripts/copy_data.sh                               # refresh public/data + public/videos from the driver output
+- `src/core/`: coordinate math, types, room/obstacle world, analytical 2D/3D collision, scenario schema.
+- `src/agents/`: ground differential-drive and aerial quadrotor models (fast deterministic tier and high-fidelity 6-DOF/EKF tier).
+- `src/perception/`: 2D/3D LiDAR raycasting and per-agent perceived occupancy grids with inflation.
+- `src/planners/`: 2D and 2.5D/3D A*, Theta*, seeded RRT*, DWA, 3D reactive avoidance, ORCA, and replan manager.
+- `src/sim/`: fixed-timestep multi-agent engine, deterministic recorder/replay, metrics, and A/B comparison.
+- `src/cli/`: headless runner, Monte Carlo batch sweeps, CSV/JSON telemetry export, and regression reports.
+- `src/ui/`: native GPU desktop workbench built with `pkg/ui` (`ui`, `ui.app`).
+- `scenarios/`: built-in JSON scenario definitions.
 
-uv run python python/sims/export_live_configs.py   # -> public/data/live/configs.json
-```
+## Coordinate Frame and Units
 
-## Conventions
+- Units: SI meters (`m`, `m/s`, `rad`, `rad/s`).
+- World frame: ENU Z-up (`+X` right, `+Y` forward/up on 2D map, `+Z` altitude up).
 
-- No em dashes, double hyphens used as dashes, or dash equivalents anywhere: code, comments, docs, commit messages.
-- Rust: standard Cargo layout and rustfmt defaults; snake_case functions, PascalCase types, SCREAMING_SNAKE constants; `Result` over panics; no autopilot logic outside `core/`.
-- Python: snake_case, type hints, uv-managed dependencies; package lives under `python/talon/`.
-- Frames: NED world, aerospace body, Hamilton scalar-first quaternions, thrust along -body-z. Single source of truth is `docs/conventions.md`.
-- TypeScript (web app): `strict` with `noUncheckedIndexedAccess`; typecheck before build; pure logic in `src/utils/` with vitest coverage.
+## Style Rules
 
-## Project Map
-
-- `src/`: web app source. `views/` (Replay, Telemetry, Metrics, Videos, Run), `components/` (scene, live, charts, ui), `live/` (engine loader, sample recorder, pacer, display geometry, thin LiveSim seam), `utils/` (pure), `store/` (Zustand), `data/` (scenario + recording + live-run metadata), `hooks/`.
-- `core/src/`: the Rust autopilot, `talon-core`. `sim.rs` (SIL runner), `scenario.rs` (browser config), `export.rs` (schema 1.1 document), `dynamics.rs`, `wind.rs`, `controller.rs`, `ekf.rs`, `guidance.rs`, `avoidance.rs` (keep-out zones, reactive law), `mission.rs`, `state_machine.rs`, `sensors.rs`, `motors.rs`, `battery.rs`, `rng.rs`, `math.rs`, `types.rs`, `constants.rs`.
-- `wasm/`: wasm-bindgen crate exposing the stepping `Session` to the browser (`src/lib.rs`), built by `build.sh` into `src/wasm-rust/`.
-- `bindings/`: PyO3 crate `talon-py` publishing the `talon._core` extension module over `talon-core`, built by `build.sh` into `python/talon/`.
-- `python/talon/`: Python package. `guidance.py` (NLGL), `mission.py`, `state_machine.py`, `sensors.py`, `motors.py`, `battery.py`, `avoidance.py`, `mavlink_sil.py`, `plotting.py`, `export_json.py`, `animation.py`.
-- `python/sims/`: seven `scenario_*.py` runs, `monte_carlo.py`, and `run_all.py` validation driver.
-- `python/tests/`: pytest suites, including the Python versus `_core` parity harness (`test_parity_*.py`).
-- `public/data/`, `public/videos/`: committed app assets, staged by `scripts/copy_data.sh`.
-- `src/wasm-rust/`: committed wasm-bindgen output the live run loads.
-- `docs/`: `conventions.md` plus `architecture.md`, `decisions.md`, `research.md`, `reviews.md`, `tests.md`, `videos/`, `portfolio/`.
-
-## Status
-
-| Phase | Description | Status |
-|-------|-------------|--------|
-| Phase 1 | Obstacle scenario + schema 1.1 (offline detour avoidance) | Complete |
-| Phase 2 | Interactive obstacle scene (R3F + bloom + labels) | Complete |
-| Phase 3 | Unified entry point (videos + scene + metrics) | Complete |
-| Phase 4 | In-browser WASM run | Complete |
-| Phase 5a | Rust `talon-core` library + native tests | Complete |
-| Phase 5b | WASM + PyO3 bindings, retire the C++ and TypeScript autopilots | Complete |
-| Phase 5c | Generated TypeScript type mirrors (ts-rs) | Complete |
-| Phase 6 | GCS shell with live telemetry and teaching captions | Complete |
-| Phase 7 | Altitude legibility in the scene | Complete |
-| Phase 8 | Mission authoring (waypoints, wind, faults, keep-out zones) | In progress |
-| Phase 8c | Mission editor (chart, panels, validation, import/export) and Run handoff | Complete |
-| Phase 8d-A | Wasm kernel via the source module graph (dev load fix) | Complete |
-| Phase 8d-B | Nav reorder: MISSION PLANNER first, REPLAY last | Complete |
-| Phase 8d-C | Chart zoom/pan/FIT with no auto-zoom on edits | Complete |
-| Phase 8d-D | 2D planner + read-only 3D preview side by side | Complete |
-| Phase 9a | Reactive avoidance in Rust: geometry, the law, loop wiring, tests | Complete |
-| Phase 9b | One implementation (Python delegates to `_core`) + a browser demo config | Complete |
-| Hardening | Wrap contract, lint and CI gates, Python versus Rust parity harness | Complete |
-
-## Deep Docs
-
-- [Architecture](docs/architecture.md)
-- [Decisions](docs/decisions.md)
-- [Research](docs/research.md)
-- [Reviews](docs/reviews.md)
-- [Tests](docs/tests.md)
+- Do not use em dashes, double hyphens used as dashes, or dash equivalents in code, comments, documentation, or commit messages.

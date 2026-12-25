@@ -1,0 +1,5 @@
+namespace talon
+
+pub struct PlannerStub {
+    pub ready: bool = true
+}

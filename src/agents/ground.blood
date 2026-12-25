@@ -1,0 +1,5 @@
+namespace talon
+
+pub struct AgentStub {
+    pub ready: bool = true
+}

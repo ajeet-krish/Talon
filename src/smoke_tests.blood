@@ -1,0 +1,12 @@
+namespace talon
+
+test "module stubs compile" {
+    let c = CoreStub {}
+    let a = AgentStub {}
+    let p = PerceptionStub {}
+    let pl = PlannerStub {}
+    let s = SimStub {}
+    let cl = CliStub {}
+    let u = UiStub {}
+    assert c.ready && a.ready && p.ready && pl.ready && s.ready && cl.ready && u.ready
+}

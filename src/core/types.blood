@@ -1,0 +1,5 @@
+namespace talon
+
+pub struct CoreStub {
+    pub ready: bool = true
+}

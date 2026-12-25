@@ -1,0 +1,9 @@
+namespace talon
+
+pub fn main() -> u8 {
+    0u8
+}
+
+test "scaffold smoke" {
+    assert 1u64 + 1u64 == 2u64
+}

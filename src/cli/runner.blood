@@ -1,0 +1,5 @@
+namespace talon
+
+pub struct CliStub {
+    pub ready: bool = true
+}

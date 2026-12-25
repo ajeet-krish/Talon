@@ -1,18 +1,10 @@
-build/
-plots/
-__pycache__/
-.pytest_cache/
-.coverage
-.coverage.*
-.venv/
-dist/
-*.so
+.blood/
 .DS_Store
-CMakeFiles/
-cmake-build-*/
-node_modules/
-*.tsbuildinfo
-
-# Rust (native workspace). Note: no blanket *.wasm here on purpose, the
-# deployed WebAssembly artifacts are committed assets.
-target/
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
+/talon

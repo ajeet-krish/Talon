@@ -1,0 +1,5 @@
+namespace talon
+
+pub struct UiStub {
+    pub ready: bool = true
+}
