@@ -1,5 +1,205 @@
 namespace talon
 
-pub struct PerceptionStub {
-    pub ready: bool = true
+@derive(Copy, Eq)
+pub struct LidarRay {
+    pub angle_rad: f64
+    pub dist: f64
+    pub hit: bool
+    pub hit_x: f64
+    pub hit_y: f64
+    pub hit_z: f64
+    pub hit_obstacle: bool
+    pub obstacle_top_z: f64
+}
+
+pub struct LidarScan {
+    pub rays: Vec<LidarRay> = []
+}
+
+/// 2.5D perceived occupancy grid storing observed obstacle top height per cell.
+/// 0.0 means free; > 0.0 means obstacle top Z in meters.
+pub struct PerceivedGrid {
+    pub nx: u64
+    pub ny: u64
+    pub resolution: f64
+    pub room_width: f64
+    pub room_depth: f64
+    pub room_ceiling: f64
+    pub cell_top_z: Vec<f64>
+}
+
+pub fn PerceivedGrid.new(room_width: f64, room_depth: f64, room_ceiling: f64, resolution: f64) -> PerceivedGrid {
+    let res = std.f64.max(resolution, 0.1)
+    let nx_f = std.f64.ceil(room_width / res)
+    let ny_f = std.f64.ceil(room_depth / res)
+    let nx = if nx_f < 1.0 { 1u64 } else { nx_f.to_u64() }
+    let ny = if ny_f < 1.0 { 1u64 } else { ny_f.to_u64() }
+    let total = nx * ny
+    let cells: Vec<f64> = Vec.with_capacity(total)
+    for _i in 0..total {
+        cells.push(0.0)
+    }
+    PerceivedGrid {
+        nx,
+        ny,
+        resolution: res,
+        room_width,
+        room_depth,
+        room_ceiling,
+        cell_top_z: cells,
+    }
+}
+
+pub fn PerceivedGrid.stamp_obstacle(mut g: PerceivedGrid, obs: Obstacle) {
+    let top_z = obs.z_base + obs.height
+    for iy in 0..g.ny {
+        let cy = (iy.to_f64() + 0.5) * g.resolution
+        for ix in 0..g.nx {
+            let cx = (ix.to_f64() + 0.5) * g.resolution
+            let c = obstacle_clearance(obs, Vec3 { x: cx, y: cy, z: obs.z_base + 0.1 }, 0.0, .GroundDiffDrive)
+            if c <= g.resolution * 0.35 {
+                let idx = iy * g.nx + ix
+                if top_z > g.cell_top_z[idx] {
+                    g.cell_top_z[idx] = top_z
+                }
+            }
+        }
+    }
+}
+
+pub fn PerceivedGrid.from_room_known(room: Room, resolution: f64) -> PerceivedGrid {
+    let g = PerceivedGrid.new(room.width, room.depth, room.ceiling, resolution)
+    for obs in room.obstacles {
+        if obs.known_at_start {
+            g.stamp_obstacle(obs)
+        }
+    }
+    g
+}
+
+pub fn PerceivedGrid.world_to_cell(g: PerceivedGrid, x: f64, y: f64) -> (i64, i64) {
+    let ix = std.f64.floor(x / g.resolution).to_i64()
+    let iy = std.f64.floor(y / g.resolution).to_i64()
+    (ix, iy)
+}
+
+pub fn PerceivedGrid.cell_to_world(g: PerceivedGrid, ix: u64, iy: u64) -> (f64, f64) {
+    ((ix.to_f64() + 0.5) * g.resolution, (iy.to_f64() + 0.5) * g.resolution)
+}
+
+pub fn PerceivedGrid.in_bounds(g: PerceivedGrid, ix: i64, iy: i64) -> bool {
+    ix >= 0 && iy >= 0 && ix < g.nx.to_i64() && iy < g.ny.to_i64()
+}
+
+/// Checks whether a cell (ix, iy) at altitude `z` is blocked considering `clearance_radius`.
+pub fn PerceivedGrid.is_cell_free(
+    g: PerceivedGrid,
+    ix: i64,
+    iy: i64,
+    z: f64,
+    kind: AgentKind,
+    clearance_radius: f64,
+) -> bool {
+    if !g.in_bounds(ix, iy) {
+        return false
+    }
+    let (wx, wy) = g.cell_to_world(ix.to_u64(), iy.to_u64())
+    if wx < clearance_radius || wx > g.room_width - clearance_radius {
+        return false
+    }
+    if wy < clearance_radius || wy > g.room_depth - clearance_radius {
+        return false
+    }
+    let pad_cells = std.f64.ceil(clearance_radius / g.resolution).to_i64()
+    for dy in -pad_cells..=pad_cells {
+        for dx in -pad_cells..=pad_cells {
+            let nx_i = ix + dx
+            let ny_i = iy + dy
+            if !g.in_bounds(nx_i, ny_i) {
+                return false
+            }
+            let (cx, cy) = g.cell_to_world(nx_i.to_u64(), ny_i.to_u64())
+            let dist = std.f64.sqrt((cx - wx) * (cx - wx) + (cy - wy) * (cy - wy))
+            if dist <= clearance_radius + g.resolution * 0.5 {
+                let idx = ny_i.to_u64() * g.nx + nx_i.to_u64()
+                let top_z = g.cell_top_z[idx]
+                if top_z > 0.0 {
+                    match kind {
+                        .GroundDiffDrive => return false,
+                        .AerialQuadrotor => {
+                            if z - clearance_radius <= top_z {
+                                return false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    true
+}
+
+/// Casts 2D/3D LiDAR rays around `pose.yaw` against the true room & obstacles.
+pub fn scan_lidar(room: Room, pose: Pose, cfg: AgentConfig) -> LidarScan {
+    let n_rays = if cfg.sensor_rays < 4u64 { 4u64 } else { cfg.sensor_rays }
+    let rays: Vec<LidarRay> = Vec.with_capacity(n_rays)
+    let origin_z = match cfg.kind {
+        .GroundDiffDrive => 0.25,
+        .AerialQuadrotor => pose.z,
+    }
+    let origin = Vec3 { x: pose.x, y: pose.y, z: origin_z }
+    for i in 0..n_rays {
+        let angle = pose.yaw + (i.to_f64() / n_rays.to_f64()) * std.f64.TAU
+        let dir = Vec3 { x: std.f64.cos(angle), y: std.f64.sin(angle), z: 0.0 }
+        match raycast_room(room, origin, dir, cfg.sensor_range, cfg.kind) {
+            .Some(hit) => {
+                rays.push(LidarRay {
+                    angle_rad: angle,
+                    dist: hit.dist,
+                    hit: true,
+                    hit_x: hit.point.x,
+                    hit_y: hit.point.y,
+                    hit_z: hit.point.z,
+                    hit_obstacle: hit.hit_obstacle,
+                    obstacle_top_z: hit.obstacle_top_z,
+                })
+            },
+            .None => {
+                rays.push(LidarRay {
+                    angle_rad: angle,
+                    dist: cfg.sensor_range,
+                    hit: false,
+                    hit_x: origin.x + dir.x * cfg.sensor_range,
+                    hit_y: origin.y + dir.y * cfg.sensor_range,
+                    hit_z: origin.z,
+                    hit_obstacle: false,
+                    obstacle_top_z: 0.0,
+                })
+            }
+        }
+    }
+    LidarScan { rays }
+}
+
+/// Updates `PerceivedGrid` from LiDAR hits. Returns true if any previously-free cell became occupied.
+pub fn PerceivedGrid.update_from_scan(mut g: PerceivedGrid, scan: LidarScan) -> bool {
+    let changed = false
+    for r in scan.rays {
+        if r.hit && r.hit_obstacle {
+            // Nudge slightly along ray direction into the obstacle surface
+            let hx = r.hit_x + std.f64.cos(r.angle_rad) * (g.resolution * 0.25)
+            let hy = r.hit_y + std.f64.sin(r.angle_rad) * (g.resolution * 0.25)
+            let (ix, iy) = g.world_to_cell(hx, hy)
+            if g.in_bounds(ix, iy) {
+                let idx = iy.to_u64() * g.nx + ix.to_u64()
+                if g.cell_top_z[idx] <= 0.0 {
+                    changed = true
+                }
+                if r.obstacle_top_z > g.cell_top_z[idx] {
+                    g.cell_top_z[idx] = r.obstacle_top_z
+                }
+            }
+        }
+    }
+    changed
 }

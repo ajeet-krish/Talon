@@ -1,5 +1,348 @@
 namespace talon
 
-pub struct PlannerStub {
-    pub ready: bool = true
+/// Checks whether a straight line segment between `a` and `b` is free in `PerceivedGrid`.
+pub fn grid_segment_is_clear(
+    g: PerceivedGrid,
+    a: Vec3,
+    b: Vec3,
+    kind: AgentKind,
+    clearance_radius: f64,
+) -> bool {
+    let dist = Vec3.dist(a, b)
+    if dist < 1e-6 {
+        let (ix, iy) = g.world_to_cell(a.x, a.y)
+        return g.is_cell_free(ix, iy, a.z, kind, clearance_radius)
+    }
+    let step = std.f64.max(g.resolution * 0.4, 0.08)
+    let n_f = std.f64.ceil(dist / step)
+    let n = if n_f < 2.0 { 2u64 } else { n_f.to_u64() }
+    for i in 0..=n {
+        let t = i.to_f64() / n.to_f64()
+        let px = a.x + (b.x - a.x) * t
+        let py = a.y + (b.y - a.y) * t
+        let pz = a.z + (b.z - a.z) * t
+        let (ix, iy) = g.world_to_cell(px, py)
+        if !g.is_cell_free(ix, iy, pz, kind, clearance_radius) {
+            return false
+        }
+    }
+    true
+}
+
+/// Any-angle Theta* / line-of-sight path shortcutting over a waypoint list.
+pub fn smooth_path_theta(
+    g: PerceivedGrid,
+    path: Vec<Vec3>,
+    kind: AgentKind,
+    clearance_radius: f64,
+) -> Vec<Vec3> {
+    if path.len() <= 2u64 {
+        return path.clone()
+    }
+    let out: Vec<Vec3> = []
+    out.push(path[0u64])
+    let anchor = 0u64
+    loop {
+        if anchor + 1u64 >= path.len() {
+            break
+        }
+        let next_idx = anchor + 1u64
+        let probe = path.len() - 1u64
+        while probe > next_idx {
+            if grid_segment_is_clear(g, path[anchor], path[probe], kind, clearance_radius) {
+                next_idx = probe
+                break
+            }
+            probe = probe - 1u64
+        }
+        out.push(path[next_idx])
+        anchor = next_idx
+    }
+    out
+}
+
+/// Clamps start/goal cell to nearest free cell within 2 cells if slightly touching inflation.
+fn find_nearest_free_cell(
+    g: PerceivedGrid,
+    ix: i64,
+    iy: i64,
+    z: f64,
+    kind: AgentKind,
+    clearance_radius: f64,
+) -> Option<(i64, i64)> {
+    if g.is_cell_free(ix, iy, z, kind, clearance_radius) {
+        return .Some((ix, iy))
+    }
+    for r in 1i64..=3i64 {
+        for dy in -r..=r {
+            for dx in -r..=r {
+                if g.is_cell_free(ix + dx, iy + dy, z, kind, clearance_radius) {
+                    return .Some((ix + dx, iy + dy))
+                }
+            }
+        }
+    }
+    .None
+}
+
+/// 2D 8-connected A* on `PerceivedGrid` for ground robots (and fallback).
+pub fn plan_astar_2d(
+    g: PerceivedGrid,
+    start: Vec3,
+    goal: Vec3,
+    clearance_radius: f64,
+) -> Vec<Vec3> {
+    let (s_raw_x, s_raw_y) = g.world_to_cell(start.x, start.y)
+    let (g_raw_x, g_raw_y) = g.world_to_cell(goal.x, goal.y)
+    let .Some((sx, sy)) = find_nearest_free_cell(g, s_raw_x, s_raw_y, 0.0, .GroundDiffDrive, clearance_radius) else {
+        return []
+    }
+    let .Some((gx, gy)) = find_nearest_free_cell(g, g_raw_x, g_raw_y, 0.0, .GroundDiffDrive, clearance_radius) else {
+        return []
+    }
+
+    let total = g.nx * g.ny
+    let inf = 1e18
+    let g_score: Vec<f64> = Vec.with_capacity(total)
+    let f_score: Vec<f64> = Vec.with_capacity(total)
+    let parent: Vec<i64> = Vec.with_capacity(total)
+    let closed: Vec<bool> = Vec.with_capacity(total)
+    let in_open: Vec<bool> = Vec.with_capacity(total)
+    for _i in 0..total {
+        g_score.push(inf)
+        f_score.push(inf)
+        parent.push(-1)
+        closed.push(false)
+        in_open.push(false)
+    }
+
+    let start_idx = sy.to_u64() * g.nx + sx.to_u64()
+    let goal_idx = gy.to_u64() * g.nx + gx.to_u64()
+    g_score[start_idx] = 0.0
+    let h0 = std.f64.sqrt(((gx - sx) * (gx - sx) + (gy - sy) * (gy - sy)).to_f64())
+    f_score[start_idx] = h0
+    let open: Vec<u64> = [start_idx]
+    in_open[start_idx] = true
+
+    let dxs: [i64; 8] = [1, -1, 0, 0, 1, 1, -1, -1]
+    let dys: [i64; 8] = [0, 0, 1, -1, 1, -1, 1, -1]
+    let dcosts: [f64; 8] = [1.0, 1.0, 1.0, 1.0, 1.41421356, 1.41421356, 1.41421356, 1.41421356]
+
+    let found = false
+    while open.len() > 0u64 {
+        let best_pos = 0u64
+        let best_f = f_score[open[0u64]]
+        for i in 1..open.len() {
+            let f = f_score[open[i]]
+            if f < best_f {
+                best_f = f
+                best_pos = i
+            }
+        }
+        let cur = open[best_pos]
+        let last_idx = open.len() - 1u64
+        open[best_pos] = open[last_idx]
+        let _popped = open.pop() ?? 0u64
+        in_open[cur] = false
+
+        if cur == goal_idx {
+            found = true
+            break
+        }
+        closed[cur] = true
+        let cx = (cur % g.nx).to_i64()
+        let cy = (cur / g.nx).to_i64()
+
+        for k in 0..8u64 {
+            let nx_i = cx + dxs[k]
+            let ny_i = cy + dys[k]
+            if !g.is_cell_free(nx_i, ny_i, 0.0, .GroundDiffDrive, clearance_radius) {
+                continue
+            }
+            // Prevent diagonal corner cutting
+            if dxs[k] != 0 && dys[k] != 0 {
+                if !g.is_cell_free(cx + dxs[k], cy, 0.0, .GroundDiffDrive, clearance_radius)
+                    || !g.is_cell_free(cx, cy + dys[k], 0.0, .GroundDiffDrive, clearance_radius) {
+                    continue
+                }
+            }
+            let n_idx = ny_i.to_u64() * g.nx + nx_i.to_u64()
+            if closed[n_idx] {
+                continue
+            }
+            let tent_g = g_score[cur] + dcosts[k]
+            if tent_g < g_score[n_idx] {
+                parent[n_idx] = cur.to_i64()
+                g_score[n_idx] = tent_g
+                let h = std.f64.sqrt(((gx - nx_i) * (gx - nx_i) + (gy - ny_i) * (gy - ny_i)).to_f64())
+                f_score[n_idx] = tent_g + h
+                if !in_open[n_idx] {
+                    open.push(n_idx)
+                    in_open[n_idx] = true
+                }
+            }
+        }
+    }
+
+    if !found {
+        return []
+    }
+    let rev: Vec<Vec3> = []
+    let cur_p = goal_idx.to_i64()
+    while cur_p >= 0 {
+        let u = cur_p.to_u64()
+        let (wx, wy) = g.cell_to_world(u % g.nx, u / g.nx)
+        rev.push(Vec3 { x: wx, y: wy, z: 0.0 })
+        cur_p = parent[u]
+    }
+    let path: Vec<Vec3> = []
+    let i = rev.len()
+    while i > 0u64 {
+        i = i - 1u64
+        path.push(rev[i])
+    }
+    if path.len() > 0u64 {
+        let last = path.len() - 1u64
+        path[last] = Vec3 { x: goal.x, y: goal.y, z: 0.0 }
+    }
+    path
+}
+
+/// Layered 2.5D/3D A* for drones: searches (ix, iy, iz) with vertical climb cost weighting.
+pub fn plan_astar_3d(
+    g: PerceivedGrid,
+    start: Vec3,
+    goal: Vec3,
+    clearance_radius: f64,
+    z_resolution: f64,
+) -> Vec<Vec3> {
+    let z_res = std.f64.max(z_resolution, 0.3)
+    let nz_f = std.f64.ceil(g.room_ceiling / z_res)
+    let nz = if nz_f < 2.0 { 2u64 } else { nz_f.to_u64() }
+
+    let (s_raw_x, s_raw_y) = g.world_to_cell(start.x, start.y)
+    let (g_raw_x, g_raw_y) = g.world_to_cell(goal.x, goal.y)
+    let sz_i = std.f64.clamp(std.f64.floor(start.z / z_res), 0.0, (nz - 1u64).to_f64()).to_i64()
+    let gz_i = std.f64.clamp(std.f64.floor(goal.z / z_res), 0.0, (nz - 1u64).to_f64()).to_i64()
+
+    let sx = s_raw_x
+    let sy = s_raw_y
+    let gx = g_raw_x
+    let gy = g_raw_y
+
+    let nxy = g.nx * g.ny
+    let total = nxy * nz
+    let inf = 1e18
+    let g_score: Vec<f64> = Vec.with_capacity(total)
+    let f_score: Vec<f64> = Vec.with_capacity(total)
+    let parent: Vec<i64> = Vec.with_capacity(total)
+    let closed: Vec<bool> = Vec.with_capacity(total)
+    let in_open: Vec<bool> = Vec.with_capacity(total)
+    for _i in 0..total {
+        g_score.push(inf)
+        f_score.push(inf)
+        parent.push(-1)
+        closed.push(false)
+        in_open.push(false)
+    }
+
+    let start_idx = sz_i.to_u64() * nxy + sy.to_u64() * g.nx + sx.to_u64()
+    let goal_idx = gz_i.to_u64() * nxy + gy.to_u64() * g.nx + gx.to_u64()
+    g_score[start_idx] = 0.0
+    let dz0 = (gz_i - sz_i).to_f64() * (z_res / g.resolution)
+    let h0 = std.f64.sqrt(((gx - sx) * (gx - sx) + (gy - sy) * (gy - sy)).to_f64() + dz0 * dz0)
+    f_score[start_idx] = h0
+    let open: Vec<u64> = [start_idx]
+    in_open[start_idx] = true
+
+    // 8 horizontal neighbors + 2 vertical neighbors (up/down)
+    let dxs: [i64; 10] = [1, -1, 0, 0, 1, 1, -1, -1, 0, 0]
+    let dys: [i64; 10] = [0, 0, 1, -1, 1, -1, 1, -1, 0, 0]
+    let dzs: [i64; 10] = [0, 0, 0, 0, 0, 0, 0, 0, 1, -1]
+    let z_step_cost = (z_res / g.resolution) * 1.35
+    let dcosts: [f64; 10] = [1.0, 1.0, 1.0, 1.0, 1.41421356, 1.41421356, 1.41421356, 1.41421356, z_step_cost, z_step_cost]
+
+    let found = false
+    while open.len() > 0u64 {
+        let best_pos = 0u64
+        let best_f = f_score[open[0u64]]
+        for i in 1..open.len() {
+            let f = f_score[open[i]]
+            if f < best_f {
+                best_f = f
+                best_pos = i
+            }
+        }
+        let cur = open[best_pos]
+        let last_idx = open.len() - 1u64
+        open[best_pos] = open[last_idx]
+        let _popped = open.pop() ?? 0u64
+        in_open[cur] = false
+
+        if cur == goal_idx {
+            found = true
+            break
+        }
+        closed[cur] = true
+        let cz = (cur / nxy).to_i64()
+        let rem = cur % nxy
+        let cx = (rem % g.nx).to_i64()
+        let cy = (rem / g.nx).to_i64()
+
+        for k in 0..10u64 {
+            let nx_i = cx + dxs[k]
+            let ny_i = cy + dys[k]
+            let nz_i = cz + dzs[k]
+            if nz_i < 0 || nz_i >= nz.to_i64() {
+                continue
+            }
+            let wz = std.f64.clamp((nz_i.to_f64() + 0.5) * z_res, clearance_radius, g.room_ceiling - clearance_radius)
+            if !g.is_cell_free(nx_i, ny_i, wz, .AerialQuadrotor, clearance_radius) {
+                continue
+            }
+            let n_idx = nz_i.to_u64() * nxy + ny_i.to_u64() * g.nx + nx_i.to_u64()
+            if closed[n_idx] {
+                continue
+            }
+            let tent_g = g_score[cur] + dcosts[k]
+            if tent_g < g_score[n_idx] {
+                parent[n_idx] = cur.to_i64()
+                g_score[n_idx] = tent_g
+                let dz = (gz_i - nz_i).to_f64() * (z_res / g.resolution)
+                let h = std.f64.sqrt(((gx - nx_i) * (gx - nx_i) + (gy - ny_i) * (gy - ny_i)).to_f64() + dz * dz)
+                f_score[n_idx] = tent_g + h
+                if !in_open[n_idx] {
+                    open.push(n_idx)
+                    in_open[n_idx] = true
+                }
+            }
+        }
+    }
+
+    if !found {
+        return []
+    }
+    let rev: Vec<Vec3> = []
+    let cur_p = goal_idx.to_i64()
+    while cur_p >= 0 {
+        let u = cur_p.to_u64()
+        let uz = u / nxy
+        let rem = u % nxy
+        let (wx, wy) = g.cell_to_world(rem % g.nx, rem / g.nx)
+        let wz = std.f64.clamp((uz.to_f64() + 0.5) * z_res, clearance_radius, g.room_ceiling - clearance_radius)
+        rev.push(Vec3 { x: wx, y: wy, z: wz })
+        cur_p = parent[u]
+    }
+    let path: Vec<Vec3> = []
+    let i = rev.len()
+    while i > 0u64 {
+        i = i - 1u64
+        path.push(rev[i])
+    }
+    if path.len() > 0u64 {
+        path[0u64] = start
+        let last = path.len() - 1u64
+        path[last] = goal
+    }
+    path
 }

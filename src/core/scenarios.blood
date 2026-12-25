@@ -1,0 +1,213 @@
+namespace talon
+
+pub fn scenario_ground_empty_room() -> Scenario {
+    Scenario {
+        id: "ground_empty_room",
+        title: "Ground: Empty Room",
+        description: "Baseline differential-drive navigation across an unobstructed 20m x 16m room.",
+        room: Room { width: 20.0, depth: 16.0, ceiling: 6.0, obstacles: [] },
+        agents: [
+            AgentConfig {
+                id: 1u64,
+                name: "rover_1",
+                kind: .GroundDiffDrive,
+                start: Pose { x: 2.0, y: 2.0, z: 0.0, yaw: 0.4, pitch: 0.0, roll: 0.0 },
+                goal: Pose { x: 17.0, y: 13.0, z: 0.0, yaw: 0.0, pitch: 0.0, roll: 0.0 },
+                global_planner: .ThetaStar,
+                local_avoidance: .Dwa,
+            }
+        ],
+        sim: SimConfig {},
+    }
+}
+
+pub fn scenario_ground_narrow_passage() -> Scenario {
+    Scenario {
+        id: "ground_narrow_passage",
+        title: "Ground: Narrow Passage",
+        description: "Cluttered room with a 2.0m central gap requiring careful DWA alignment.",
+        room: Room {
+            width: 20.0,
+            depth: 16.0,
+            ceiling: 6.0,
+            obstacles: [
+                Obstacle { id: 1u64, x: 10.0, y: 3.5, z_base: 0.0, height: 2.5, shape: .Box { width: 1.2, depth: 7.0 }, known_at_start: true },
+                Obstacle { id: 2u64, x: 10.0, y: 12.5, z_base: 0.0, height: 2.5, shape: .Box { width: 1.2, depth: 7.0 }, known_at_start: true },
+                Obstacle { id: 3u64, x: 5.5, y: 5.5, z_base: 0.0, height: 2.0, shape: .Cylinder { radius: 0.9 }, known_at_start: true },
+                Obstacle { id: 4u64, x: 14.5, y: 10.5, z_base: 0.0, height: 2.0, shape: .Cylinder { radius: 0.9 }, known_at_start: true },
+            ],
+        },
+        agents: [
+            AgentConfig {
+                id: 1u64,
+                name: "rover_1",
+                kind: .GroundDiffDrive,
+                start: Pose { x: 2.5, y: 3.0, z: 0.0, yaw: 0.3, pitch: 0.0, roll: 0.0 },
+                goal: Pose { x: 17.5, y: 12.5, z: 0.0, yaw: 0.0, pitch: 0.0, roll: 0.0 },
+                global_planner: .AStar,
+                local_avoidance: .Dwa,
+                inflation_radius: 0.2,
+            }
+        ],
+        sim: SimConfig { max_time: 75.0 },
+    }
+}
+
+pub fn scenario_drone_overflight() -> Scenario {
+    Scenario {
+        id: "drone_overflight",
+        title: "Drone: Overflight Clearance",
+        description: "Low 1.6m central barrier where 3D A* climbs to fly over rather than detouring.",
+        room: Room {
+            width: 20.0,
+            depth: 16.0,
+            ceiling: 6.0,
+            obstacles: [
+                Obstacle { id: 1u64, x: 10.0, y: 8.0, z_base: 0.0, height: 1.6, shape: .Box { width: 1.4, depth: 12.0 }, known_at_start: true },
+                Obstacle { id: 2u64, x: 6.0, y: 4.0, z_base: 0.0, height: 4.5, shape: .Cylinder { radius: 0.8 }, known_at_start: true },
+                Obstacle { id: 3u64, x: 14.0, y: 12.0, z_base: 0.0, height: 4.5, shape: .Cylinder { radius: 0.8 }, known_at_start: true },
+            ],
+        },
+        agents: [
+            AgentConfig {
+                id: 1u64,
+                name: "talon_1",
+                kind: .AerialQuadrotor,
+                start: Pose { x: 2.5, y: 8.0, z: 1.0, yaw: 0.0, pitch: 0.0, roll: 0.0 },
+                goal: Pose { x: 17.5, y: 8.0, z: 1.0, yaw: 0.0, pitch: 0.0, roll: 0.0 },
+                max_linear_speed: 3.0,
+                max_vertical_speed: 1.8,
+                inflation_radius: 0.4,
+                global_planner: .AStar,
+                local_avoidance: .Reactive3D,
+            }
+        ],
+        sim: SimConfig { z_resolution: 0.4 },
+    }
+}
+
+pub fn scenario_drone_keepout_clutter() -> Scenario {
+    Scenario {
+        id: "drone_keepout_clutter",
+        title: "Drone: Keep-Out Clutter",
+        description: "3D keep-out spheres and tall columns navigated with Theta* and reactive avoidance.",
+        room: Room {
+            width: 22.0,
+            depth: 16.0,
+            ceiling: 6.0,
+            obstacles: [
+                Obstacle { id: 1u64, x: 7.5, y: 6.0, z_base: 1.2, height: 2.4, shape: .KeepOutSphere { radius: 1.2 }, known_at_start: true },
+                Obstacle { id: 2u64, x: 13.5, y: 9.5, z_base: 1.5, height: 2.6, shape: .KeepOutSphere { radius: 1.3 }, known_at_start: true },
+                Obstacle { id: 3u64, x: 10.5, y: 3.5, z_base: 0.0, height: 5.0, shape: .Cylinder { radius: 0.9 }, known_at_start: true },
+                Obstacle { id: 4u64, x: 16.5, y: 5.5, z_base: 0.0, height: 5.0, shape: .Box { width: 1.4, depth: 2.8 }, known_at_start: true },
+            ],
+        },
+        agents: [
+            AgentConfig {
+                id: 1u64,
+                name: "talon_1",
+                kind: .AerialQuadrotor,
+                start: Pose { x: 2.5, y: 2.5, z: 2.2, yaw: 0.5, pitch: 0.0, roll: 0.0 },
+                goal: Pose { x: 19.0, y: 13.0, z: 2.5, yaw: 0.0, pitch: 0.0, roll: 0.0 },
+                max_linear_speed: 3.2,
+                max_vertical_speed: 1.8,
+                global_planner: .ThetaStar,
+                local_avoidance: .Reactive3D,
+            }
+        ],
+        sim: SimConfig {},
+    }
+}
+
+pub fn scenario_unknown_obstacle_replan() -> Scenario {
+    Scenario {
+        id: "unknown_obstacle_replan",
+        title: "Ground: Unknown Obstacle Replan",
+        description: "Unmapped central obstacle discovered mid-run by LiDAR forces a live global replan.",
+        room: Room {
+            width: 20.0,
+            depth: 16.0,
+            ceiling: 6.0,
+            obstacles: [
+                Obstacle { id: 1u64, x: 10.0, y: 8.0, z_base: 0.0, height: 2.5, shape: .Box { width: 1.8, depth: 4.0 }, known_at_start: false },
+                Obstacle { id: 2u64, x: 6.0, y: 3.0, z_base: 0.0, height: 2.5, shape: .Cylinder { radius: 0.8 }, known_at_start: true },
+                Obstacle { id: 3u64, x: 14.0, y: 13.0, z_base: 0.0, height: 2.5, shape: .Cylinder { radius: 0.8 }, known_at_start: true },
+            ],
+        },
+        agents: [
+            AgentConfig {
+                id: 1u64,
+                name: "rover_1",
+                kind: .GroundDiffDrive,
+                start: Pose { x: 2.5, y: 8.0, z: 0.0, yaw: 0.0, pitch: 0.0, roll: 0.0 },
+                goal: Pose { x: 17.5, y: 8.0, z: 0.0, yaw: 0.0, pitch: 0.0, roll: 0.0 },
+                sensor_range: 6.0,
+                global_planner: .ThetaStar,
+                local_avoidance: .Dwa,
+            }
+        ],
+        sim: SimConfig {},
+    }
+}
+
+pub fn scenario_multi_agent_mixed() -> Scenario {
+    Scenario {
+        id: "multi_agent_mixed",
+        title: "Mixed: Multi-Agent Room",
+        description: "Two crossing ground robots and one aerial quadrotor sharing a room with ORCA.",
+        room: Room {
+            width: 20.0,
+            depth: 16.0,
+            ceiling: 6.0,
+            obstacles: [
+                Obstacle { id: 1u64, x: 10.0, y: 4.0, z_base: 0.0, height: 3.0, shape: .Cylinder { radius: 0.9 }, known_at_start: true },
+                Obstacle { id: 2u64, x: 10.0, y: 12.0, z_base: 0.0, height: 3.0, shape: .Cylinder { radius: 0.9 }, known_at_start: true },
+            ],
+        },
+        agents: [
+            AgentConfig {
+                id: 1u64,
+                name: "rover_alpha",
+                kind: .GroundDiffDrive,
+                start: Pose { x: 2.5, y: 2.5, z: 0.0, yaw: 0.5, pitch: 0.0, roll: 0.0 },
+                goal: Pose { x: 17.5, y: 13.5, z: 0.0, yaw: 0.0, pitch: 0.0, roll: 0.0 },
+                global_planner: .ThetaStar,
+                local_avoidance: .Dwa,
+                use_orca: true,
+            },
+            AgentConfig {
+                id: 2u64,
+                name: "rover_beta",
+                kind: .GroundDiffDrive,
+                start: Pose { x: 2.5, y: 13.5, z: 0.0, yaw: -0.5, pitch: 0.0, roll: 0.0 },
+                goal: Pose { x: 17.5, y: 2.5, z: 0.0, yaw: 0.0, pitch: 0.0, roll: 0.0 },
+                global_planner: .ThetaStar,
+                local_avoidance: .Dwa,
+                use_orca: true,
+            },
+            AgentConfig {
+                id: 3u64,
+                name: "talon_air",
+                kind: .AerialQuadrotor,
+                start: Pose { x: 2.5, y: 8.0, z: 2.5, yaw: 0.0, pitch: 0.0, roll: 0.0 },
+                goal: Pose { x: 17.5, y: 8.0, z: 2.5, yaw: 0.0, pitch: 0.0, roll: 0.0 },
+                max_linear_speed: 3.0,
+                global_planner: .ThetaStar,
+                local_avoidance: .Reactive3D,
+                use_orca: true,
+            },
+        ],
+        sim: SimConfig {},
+    }
+}
+
+pub fn builtin_scenarios() -> Vec<Scenario> {
+    [
+        scenario_ground_empty_room(),
+        scenario_ground_narrow_passage(),
+        scenario_drone_overflight(),
+        scenario_drone_keepout_clutter(),
+        scenario_unknown_obstacle_replan(),
+        scenario_multi_agent_mixed(),
+    ]
+}

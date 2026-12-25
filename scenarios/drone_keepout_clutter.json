@@ -1,0 +1,120 @@
+{
+  "id": "drone_keepout_clutter",
+  "title": "Drone: Keep-Out Clutter",
+  "description": "3D keep-out spheres and tall columns navigated with Theta* and reactive avoidance.",
+  "room": {
+    "width": 22.0,
+    "depth": 16.0,
+    "ceiling": 6.0,
+    "obstacles": [
+      {
+        "id": 1,
+        "x": 7.5,
+        "y": 6.0,
+        "z_base": 1.2,
+        "height": 2.4,
+        "shape": {
+          "KeepOutSphere": {
+            "radius": 1.2
+          }
+        },
+        "known_at_start": true,
+        "vx": 0.0,
+        "vy": 0.0
+      },
+      {
+        "id": 2,
+        "x": 13.5,
+        "y": 9.5,
+        "z_base": 1.5,
+        "height": 2.6,
+        "shape": {
+          "KeepOutSphere": {
+            "radius": 1.3
+          }
+        },
+        "known_at_start": true,
+        "vx": 0.0,
+        "vy": 0.0
+      },
+      {
+        "id": 3,
+        "x": 10.5,
+        "y": 3.5,
+        "z_base": 0.0,
+        "height": 5.0,
+        "shape": {
+          "Cylinder": {
+            "radius": 0.9
+          }
+        },
+        "known_at_start": true,
+        "vx": 0.0,
+        "vy": 0.0
+      },
+      {
+        "id": 4,
+        "x": 16.5,
+        "y": 5.5,
+        "z_base": 0.0,
+        "height": 5.0,
+        "shape": {
+          "Box": {
+            "width": 1.4,
+            "depth": 2.8
+          }
+        },
+        "known_at_start": true,
+        "vx": 0.0,
+        "vy": 0.0
+      }
+    ]
+  },
+  "agents": [
+    {
+      "id": 1,
+      "name": "talon_1",
+      "kind": "AerialQuadrotor",
+      "start": {
+        "x": 2.5,
+        "y": 2.5,
+        "z": 2.2,
+        "yaw": 0.5,
+        "pitch": 0.0,
+        "roll": 0.0
+      },
+      "goal": {
+        "x": 19.0,
+        "y": 13.0,
+        "z": 2.5,
+        "yaw": 0.0,
+        "pitch": 0.0,
+        "roll": 0.0
+      },
+      "radius": 0.35,
+      "height": 0.4,
+      "max_linear_speed": 3.2,
+      "max_angular_speed": 2.5,
+      "max_vertical_speed": 1.8,
+      "max_accel": 4.0,
+      "sensor_range": 8.0,
+      "sensor_rays": 36,
+      "inflation_radius": 0.25,
+      "global_planner": "ThetaStar",
+      "local_avoidance": "Reactive3D",
+      "use_orca": true,
+      "goal_tolerance": 0.35
+    }
+  ],
+  "sim": {
+    "dt": 0.05,
+    "max_time": 60.0,
+    "grid_resolution": 0.4,
+    "z_resolution": 0.6,
+    "seed": 42,
+    "fidelity": "FastDeterministic",
+    "wind_x": 0.0,
+    "wind_y": 0.0,
+    "sensor_noise_std": 0.0
+  }
+}

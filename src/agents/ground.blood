@@ -1,5 +1,60 @@
 namespace talon
 
-pub struct AgentStub {
-    pub ready: bool = true
+@derive(Copy, Eq)
+pub struct GroundCommand {
+    pub v: f64 = 0.0
+    pub omega: f64 = 0.0
+}
+
+@derive(Copy, Eq)
+pub struct StepResult {
+    pub pose: Pose
+    pub vel: Velocity
+    pub effort: f64
+}
+
+/// Step differential-drive ground robot dynamics for `dt` seconds.
+/// Enforces max_linear_speed, max_angular_speed, and max_accel bounds.
+pub fn step_ground(
+    pose: Pose,
+    vel: Velocity,
+    cmd: GroundCommand,
+    cfg: AgentConfig,
+    sim_cfg: SimConfig,
+) -> StepResult {
+    let dt = sim_cfg.dt
+    let target_v = std.f64.clamp(cmd.v, -cfg.max_linear_speed * 0.5, cfg.max_linear_speed)
+    let target_w = std.f64.clamp(cmd.omega, -cfg.max_angular_speed, cfg.max_angular_speed)
+
+    let cur_v = Velocity.speed_2d(vel)
+    let max_dv = cfg.max_accel * dt
+    let dv = std.f64.clamp(target_v - cur_v, -max_dv, max_dv)
+    let next_v = std.f64.clamp(cur_v + dv, -cfg.max_linear_speed * 0.5, cfg.max_linear_speed)
+
+    let max_dw = (cfg.max_accel * 2.5) * dt
+    let dw = std.f64.clamp(target_w - vel.omega_z, -max_dw, max_dw)
+    let next_w = std.f64.clamp(vel.omega_z + dw, -cfg.max_angular_speed, cfg.max_angular_speed)
+
+    let mid_yaw = wrap_to_pi(pose.yaw + 0.5 * next_w * dt)
+    let next_yaw = wrap_to_pi(pose.yaw + next_w * dt)
+
+    let vx = next_v * std.f64.cos(mid_yaw)
+    let vy = next_v * std.f64.sin(mid_yaw)
+
+    let next_pose = Pose {
+        x: pose.x + vx * dt,
+        y: pose.y + vy * dt,
+        z: 0.0,
+        yaw: next_yaw,
+        pitch: 0.0,
+        roll: 0.0,
+    }
+    let next_vel = Velocity {
+        vx,
+        vy,
+        vz: 0.0,
+        omega_z: next_w,
+    }
+    let effort = (abs_f64(dv) + abs_f64(dw) * 0.3 + abs_f64(next_v) * 0.1 * dt)
+    StepResult { pose: next_pose, vel: next_vel, effort }
 }

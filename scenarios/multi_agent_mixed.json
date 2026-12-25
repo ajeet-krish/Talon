@@ -1,0 +1,157 @@
+{
+  "id": "multi_agent_mixed",
+  "title": "Mixed: Multi-Agent Room",
+  "description": "Two crossing ground robots and one aerial quadrotor sharing a room with ORCA.",
+  "room": {
+    "width": 20.0,
+    "depth": 16.0,
+    "ceiling": 6.0,
+    "obstacles": [
+      {
+        "id": 1,
+        "x": 10.0,
+        "y": 4.0,
+        "z_base": 0.0,
+        "height": 3.0,
+        "shape": {
+          "Cylinder": {
+            "radius": 0.9
+          }
+        },
+        "known_at_start": true,
+        "vx": 0.0,
+        "vy": 0.0
+      },
+      {
+        "id": 2,
+        "x": 10.0,
+        "y": 12.0,
+        "z_base": 0.0,
+        "height": 3.0,
+        "shape": {
+          "Cylinder": {
+            "radius": 0.9
+          }
+        },
+        "known_at_start": true,
+        "vx": 0.0,
+        "vy": 0.0
+      }
+    ]
+  },
+  "agents": [
+    {
+      "id": 1,
+      "name": "rover_alpha",
+      "kind": "GroundDiffDrive",
+      "start": {
+        "x": 2.5,
+        "y": 2.5,
+        "z": 0.0,
+        "yaw": 0.5,
+        "pitch": 0.0,
+        "roll": 0.0
+      },
+      "goal": {
+        "x": 17.5,
+        "y": 13.5,
+        "z": 0.0,
+        "yaw": 0.0,
+        "pitch": 0.0,
+        "roll": 0.0
+      },
+      "radius": 0.35,
+      "height": 0.4,
+      "max_linear_speed": 2.0,
+      "max_angular_speed": 2.5,
+      "max_vertical_speed": 1.5,
+      "max_accel": 4.0,
+      "sensor_range": 8.0,
+      "sensor_rays": 36,
+      "inflation_radius": 0.25,
+      "global_planner": "ThetaStar",
+      "local_avoidance": "Dwa",
+      "use_orca": true,
+      "goal_tolerance": 0.35
+    },
+    {
+      "id": 2,
+      "name": "rover_beta",
+      "kind": "GroundDiffDrive",
+      "start": {
+        "x": 2.5,
+        "y": 13.5,
+        "z": 0.0,
+        "yaw": -0.5,
+        "pitch": 0.0,
+        "roll": 0.0
+      },
+      "goal": {
+        "x": 17.5,
+        "y": 2.5,
+        "z": 0.0,
+        "yaw": 0.0,
+        "pitch": 0.0,
+        "roll": 0.0
+      },
+      "radius": 0.35,
+      "height": 0.4,
+      "max_linear_speed": 2.0,
+      "max_angular_speed": 2.5,
+      "max_vertical_speed": 1.5,
+      "max_accel": 4.0,
+      "sensor_range": 8.0,
+      "sensor_rays": 36,
+      "inflation_radius": 0.25,
+      "global_planner": "ThetaStar",
+      "local_avoidance": "Dwa",
+      "use_orca": true,
+      "goal_tolerance": 0.35
+    },
+    {
+      "id": 3,
+      "name": "talon_air",
+      "kind": "AerialQuadrotor",
+      "start": {
+        "x": 2.5,
+        "y": 8.0,
+        "z": 2.5,
+        "yaw": 0.0,
+        "pitch": 0.0,
+        "roll": 0.0
+      },
+      "goal": {
+        "x": 17.5,
+        "y": 8.0,
+        "z": 2.5,
+        "yaw": 0.0,
+        "pitch": 0.0,
+        "roll": 0.0
+      },
+      "radius": 0.35,
+      "height": 0.4,
+      "max_linear_speed": 3.0,
+      "max_angular_speed": 2.5,
+      "max_vertical_speed": 1.5,
+      "max_accel": 4.0,
+      "sensor_range": 8.0,
+      "sensor_rays": 36,
+      "inflation_radius": 0.25,
+      "global_planner": "ThetaStar",
+      "local_avoidance": "Reactive3D",
+      "use_orca": true,
+      "goal_tolerance": 0.35
+    }
+  ],
+  "sim": {
+    "dt": 0.05,
+    "max_time": 60.0,
+    "grid_resolution": 0.4,
+    "z_resolution": 0.6,
+    "seed": 42,
+    "fidelity": "FastDeterministic",
+    "wind_x": 0.0,
+    "wind_y": 0.0,
+    "sensor_noise_std": 0.0
+  }
+}

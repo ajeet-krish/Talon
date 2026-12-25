@@ -1,0 +1,105 @@
+{
+  "id": "unknown_obstacle_replan",
+  "title": "Ground: Unknown Obstacle Replan",
+  "description": "Unmapped central obstacle discovered mid-run by LiDAR forces a live global replan.",
+  "room": {
+    "width": 20.0,
+    "depth": 16.0,
+    "ceiling": 6.0,
+    "obstacles": [
+      {
+        "id": 1,
+        "x": 10.0,
+        "y": 8.0,
+        "z_base": 0.0,
+        "height": 2.5,
+        "shape": {
+          "Box": {
+            "width": 1.8,
+            "depth": 4.0
+          }
+        },
+        "known_at_start": false,
+        "vx": 0.0,
+        "vy": 0.0
+      },
+      {
+        "id": 2,
+        "x": 6.0,
+        "y": 3.0,
+        "z_base": 0.0,
+        "height": 2.5,
+        "shape": {
+          "Cylinder": {
+            "radius": 0.8
+          }
+        },
+        "known_at_start": true,
+        "vx": 0.0,
+        "vy": 0.0
+      },
+      {
+        "id": 3,
+        "x": 14.0,
+        "y": 13.0,
+        "z_base": 0.0,
+        "height": 2.5,
+        "shape": {
+          "Cylinder": {
+            "radius": 0.8
+          }
+        },
+        "known_at_start": true,
+        "vx": 0.0,
+        "vy": 0.0
+      }
+    ]
+  },
+  "agents": [
+    {
+      "id": 1,
+      "name": "rover_1",
+      "kind": "GroundDiffDrive",
+      "start": {
+        "x": 2.5,
+        "y": 8.0,
+        "z": 0.0,
+        "yaw": 0.0,
+        "pitch": 0.0,
+        "roll": 0.0
+      },
+      "goal": {
+        "x": 17.5,
+        "y": 8.0,
+        "z": 0.0,
+        "yaw": 0.0,
+        "pitch": 0.0,
+        "roll": 0.0
+      },
+      "radius": 0.35,
+      "height": 0.4,
+      "max_linear_speed": 2.0,
+      "max_angular_speed": 2.5,
+      "max_vertical_speed": 1.5,
+      "max_accel": 4.0,
+      "sensor_range": 6.0,
+      "sensor_rays": 36,
+      "inflation_radius": 0.25,
+      "global_planner": "ThetaStar",
+      "local_avoidance": "Dwa",
+      "use_orca": true,
+      "goal_tolerance": 0.35
+    }
+  ],
+  "sim": {
+    "dt": 0.05,
+    "max_time": 60.0,
+    "grid_resolution": 0.4,
+    "z_resolution": 0.6,
+    "seed": 42,
+    "fidelity": "FastDeterministic",
+    "wind_x": 0.0,
+    "wind_y": 0.0,
+    "sensor_noise_std": 0.0
+  }
+}

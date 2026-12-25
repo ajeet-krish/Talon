@@ -1,5 +1,270 @@
 namespace talon
 
+pub fn abs_f64(x: f64) -> f64 {
+    if x < 0.0 { -x } else { x }
+}
+
+pub fn wrap_to_pi(angle: f64) -> f64 {
+    let two_pi = std.f64.TAU
+    let a = std.f64.rem_euclid(angle + std.f64.PI, two_pi)
+    if a < 0.0 {
+        a + std.f64.PI
+    } else {
+        a - std.f64.PI
+    }
+}
+
+@derive(Copy, Eq, std.Json)
+pub struct Vec2 {
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+}
+
+pub fn Vec2.new(x: f64, y: f64) -> Vec2 {
+    Vec2 { x, y }
+}
+
+pub fn Vec2.add(a: Vec2, b: Vec2) -> Vec2 {
+    Vec2 { x: a.x + b.x, y: a.y + b.y }
+}
+
+pub fn Vec2.sub(a: Vec2, b: Vec2) -> Vec2 {
+    Vec2 { x: a.x - b.x, y: a.y - b.y }
+}
+
+pub fn Vec2.scale(a: Vec2, s: f64) -> Vec2 {
+    Vec2 { x: a.x * s, y: a.y * s }
+}
+
+pub fn Vec2.dot(a: Vec2, b: Vec2) -> f64 {
+    a.x * b.x + a.y * b.y
+}
+
+pub fn Vec2.norm_sq(a: Vec2) -> f64 {
+    a.x * a.x + a.y * a.y
+}
+
+pub fn Vec2.norm(a: Vec2) -> f64 {
+    std.f64.sqrt(a.x * a.x + a.y * a.y)
+}
+
+pub fn Vec2.dist(a: Vec2, b: Vec2) -> f64 {
+    Vec2.norm(Vec2.sub(a, b))
+}
+
+@derive(Copy, Eq, std.Json)
+pub struct Vec3 {
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub z: f64 = 0.0
+}
+
+pub fn Vec3.new(x: f64, y: f64, z: f64) -> Vec3 {
+    Vec3 { x, y, z }
+}
+
+pub fn Vec3.add(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z }
+}
+
+pub fn Vec3.sub(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z }
+}
+
+pub fn Vec3.scale(a: Vec3, s: f64) -> Vec3 {
+    Vec3 { x: a.x * s, y: a.y * s, z: a.z * s }
+}
+
+pub fn Vec3.dot(a: Vec3, b: Vec3) -> f64 {
+    a.x * b.x + a.y * b.y + a.z * b.z
+}
+
+pub fn Vec3.norm_sq(a: Vec3) -> f64 {
+    a.x * a.x + a.y * a.y + a.z * a.z
+}
+
+pub fn Vec3.norm(a: Vec3) -> f64 {
+    std.f64.sqrt(a.x * a.x + a.y * a.y + a.z * a.z)
+}
+
+pub fn Vec3.dist(a: Vec3, b: Vec3) -> f64 {
+    Vec3.norm(Vec3.sub(a, b))
+}
+
+pub fn Vec3.xy(a: Vec3) -> Vec2 {
+    Vec2 { x: a.x, y: a.y }
+}
+
+/// Deterministic splitmix64 PRNG for reproducible RRT*, sensor noise, and Monte Carlo sweeps.
+@derive(Copy, Eq)
+pub struct Rng {
+    pub state: u64 = 1u64
+}
+
+pub fn Rng.new(seed: u64) -> Rng {
+    let s = if seed == 0u64 { 0x9E3779B97F4A7C15u64 } else { seed }
+    Rng { state: s }
+}
+
+pub fn Rng.next_u64(mut r: Rng) -> u64 {
+    let x = r.state
+    let x1 = x ^ (x << 13)
+    let x2 = x1 ^ (x1 >> 7)
+    let x3 = x2 ^ (x2 << 17)
+    r.state = x3
+    x3
+}
+
+pub fn Rng.next_f64(mut r: Rng) -> f64 {
+    let v = r.next_u64() >> 11
+    v.to_f64() / 9007199254740992.0
+}
+
+pub fn Rng.range_f64(mut r: Rng, lo: f64, hi: f64) -> f64 {
+    lo + (hi - lo) * r.next_f64()
+}
+
+@derive(Copy, Eq, std.Json)
+pub struct Pose {
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub z: f64 = 0.0
+    pub yaw: f64 = 0.0
+    pub pitch: f64 = 0.0
+    pub roll: f64 = 0.0
+}
+
+pub fn Pose.pos(p: Pose) -> Vec3 {
+    Vec3 { x: p.x, y: p.y, z: p.z }
+}
+
+@derive(Copy, Eq, std.Json)
+pub struct Velocity {
+    pub vx: f64 = 0.0
+    pub vy: f64 = 0.0
+    pub vz: f64 = 0.0
+    pub omega_z: f64 = 0.0
+}
+
+pub fn Velocity.speed_2d(v: Velocity) -> f64 {
+    std.f64.sqrt(v.vx * v.vx + v.vy * v.vy)
+}
+
+pub fn Velocity.speed_3d(v: Velocity) -> f64 {
+    std.f64.sqrt(v.vx * v.vx + v.vy * v.vy + v.vz * v.vz)
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum AgentKind {
+    GroundDiffDrive,
+    AerialQuadrotor,
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum FidelityTier {
+    FastDeterministic,
+    HighFidelity6Dof,
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum GlobalPlannerKind {
+    AStar,
+    ThetaStar,
+    RrtStar,
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum LocalAvoidanceKind {
+    Dwa,
+    Reactive3D,
+    Orca,
+    None,
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum PlannerStatus {
+    Idle,
+    Following,
+    Avoiding,
+    Replanning,
+    GoalReached,
+    FailedBlocked,
+    Collided,
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum ObstacleShape {
+    Box { width: f64, depth: f64 },
+    Cylinder { radius: f64 },
+    KeepOutSphere { radius: f64 },
+}
+
+@derive(Copy, Eq, std.Json)
+pub struct Obstacle {
+    pub id: u64 = 1u64
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub z_base: f64 = 0.0
+    pub height: f64 = 2.0
+    pub shape: ObstacleShape = .Box { width: 1.0, depth: 1.0 }
+    pub known_at_start: bool = true
+    pub vx: f64 = 0.0
+    pub vy: f64 = 0.0
+}
+
+@derive(std.Json)
+pub struct Room {
+    pub width: f64 = 20.0
+    pub depth: f64 = 16.0
+    pub ceiling: f64 = 6.0
+    pub obstacles: Vec<Obstacle> = []
+}
+
+@derive(std.Json)
+pub struct AgentConfig {
+    pub id: u64 = 1u64
+    pub name: str = "agent_1"
+    pub kind: AgentKind = .GroundDiffDrive
+    pub start: Pose = Pose {}
+    pub goal: Pose = Pose { x: 16.0, y: 12.0 }
+    pub radius: f64 = 0.35
+    pub height: f64 = 0.4
+    pub max_linear_speed: f64 = 2.0
+    pub max_angular_speed: f64 = 2.5
+    pub max_vertical_speed: f64 = 1.5
+    pub max_accel: f64 = 4.0
+    pub sensor_range: f64 = 8.0
+    pub sensor_rays: u64 = 36u64
+    pub inflation_radius: f64 = 0.25
+    pub global_planner: GlobalPlannerKind = .AStar
+    pub local_avoidance: LocalAvoidanceKind = .Dwa
+    pub use_orca: bool = true
+    pub goal_tolerance: f64 = 0.35
+}
+
+@derive(Copy, Eq, std.Json)
+pub struct SimConfig {
+    pub dt: f64 = 0.05
+    pub max_time: f64 = 60.0
+    pub grid_resolution: f64 = 0.4
+    pub z_resolution: f64 = 0.6
+    pub seed: u64 = 42u64
+    pub fidelity: FidelityTier = .FastDeterministic
+    pub wind_x: f64 = 0.0
+    pub wind_y: f64 = 0.0
+    pub sensor_noise_std: f64 = 0.0
+}
+
+@derive(std.Json)
+pub struct Scenario {
+    pub id: str = "custom"
+    pub title: str = "Custom Scenario"
+    pub description: str = ""
+    pub room: Room = Room {}
+    pub agents: Vec<AgentConfig> = []
+    pub sim: SimConfig = SimConfig {}
+}
+
 pub struct CoreStub {
     pub ready: bool = true
 }

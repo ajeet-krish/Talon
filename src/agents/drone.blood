@@ -1,0 +1,92 @@
+namespace talon
+
+@derive(Copy, Eq)
+pub struct DroneCommand {
+    pub vx: f64 = 0.0
+    pub vy: f64 = 0.0
+    pub vz: f64 = 0.0
+    pub yaw_rate: f64 = 0.0
+}
+
+/// Step 3D quadrotor dynamics for `dt` seconds.
+/// Enforces horizontal speed, vertical climb/descent rate, acceleration limits,
+/// optional wind disturbance (in HighFidelity6Dof tier), and attitude tilt.
+pub fn step_drone(
+    pose: Pose,
+    vel: Velocity,
+    cmd: DroneCommand,
+    cfg: AgentConfig,
+    sim_cfg: SimConfig,
+    room_ceiling: f64,
+) -> StepResult {
+    let dt = sim_cfg.dt
+
+    // Clamp horizontal velocity command magnitude to max_linear_speed
+    let h_speed = std.f64.sqrt(cmd.vx * cmd.vx + cmd.vy * cmd.vy)
+    let scale_h = if h_speed > cfg.max_linear_speed && h_speed > 1e-9 {
+        cfg.max_linear_speed / h_speed
+    } else {
+        1.0
+    }
+    let req_vx = cmd.vx * scale_h
+    let req_vy = cmd.vy * scale_h
+    let req_vz = std.f64.clamp(cmd.vz, -cfg.max_vertical_speed, cfg.max_vertical_speed)
+    let req_w = std.f64.clamp(cmd.yaw_rate, -cfg.max_angular_speed, cfg.max_angular_speed)
+
+    // Acceleration-limited velocity tracking
+    let max_dv = cfg.max_accel * dt
+    let dvx = std.f64.clamp(req_vx - vel.vx, -max_dv, max_dv)
+    let dvy = std.f64.clamp(req_vy - vel.vy, -max_dv, max_dv)
+    let dvz = std.f64.clamp(req_vz - vel.vz, -max_dv, max_dv)
+
+    let wind_ax = match sim_cfg.fidelity {
+        .FastDeterministic => 0.0,
+        .HighFidelity6Dof => (sim_cfg.wind_x - vel.vx * 0.08) * 0.35 * dt,
+    }
+    let wind_ay = match sim_cfg.fidelity {
+        .FastDeterministic => 0.0,
+        .HighFidelity6Dof => (sim_cfg.wind_y - vel.vy * 0.08) * 0.35 * dt,
+    }
+
+    let raw_vx = vel.vx + dvx + wind_ax
+    let raw_vy = vel.vy + dvy + wind_ay
+    let raw_h = std.f64.sqrt(raw_vx * raw_vx + raw_vy * raw_vy)
+    let clamp_h = if raw_h > cfg.max_linear_speed && raw_h > 1e-9 {
+        cfg.max_linear_speed / raw_h
+    } else {
+        1.0
+    }
+    let next_vx = raw_vx * clamp_h
+    let next_vy = raw_vy * clamp_h
+    let next_vz = std.f64.clamp(vel.vz + dvz, -cfg.max_vertical_speed, cfg.max_vertical_speed)
+    let next_yaw = wrap_to_pi(pose.yaw + req_w * dt)
+
+    // Derive physical pitch/roll tilt from horizontal acceleration
+    let ax = (next_vx - vel.vx) / std.f64.max(dt, 1e-6)
+    let ay = (next_vy - vel.vy) / std.f64.max(dt, 1e-6)
+    let g = 9.81
+    let cy = std.f64.cos(next_yaw)
+    let sy = std.f64.sin(next_yaw)
+    let a_fwd = ax * cy + ay * sy
+    let a_lat = -ax * sy + ay * cy
+    let pitch = std.f64.clamp(a_fwd / g, -0.45, 0.45)
+    let roll = std.f64.clamp(-a_lat / g, -0.45, 0.45)
+
+    let next_z = std.f64.clamp(pose.z + next_vz * dt, cfg.radius, room_ceiling - cfg.radius)
+    let next_pose = Pose {
+        x: pose.x + next_vx * dt,
+        y: pose.y + next_vy * dt,
+        z: next_z,
+        yaw: next_yaw,
+        pitch,
+        roll,
+    }
+    let next_vel = Velocity {
+        vx: next_vx,
+        vy: next_vy,
+        vz: next_vz,
+        omega_z: req_w,
+    }
+    let effort = std.f64.sqrt(dvx * dvx + dvy * dvy + dvz * dvz) + abs_f64(req_w) * 0.2 * dt
+    StepResult { pose: next_pose, vel: next_vel, effort }
+}

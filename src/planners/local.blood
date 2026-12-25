@@ -1,0 +1,278 @@
+namespace talon
+
+/// Returns the lookahead target point on `path` ahead of `pos`.
+pub fn pick_lookahead(path: Vec<Vec3>, pos: Vec3, lookahead_dist: f64) -> Vec3 {
+    if path.len() == 0u64 {
+        return pos
+    }
+    let closest_idx = 0u64
+    let closest_d = Vec3.dist(pos, path[0u64])
+    for i in 1..path.len() {
+        let d = Vec3.dist(pos, path[i])
+        if d < closest_d {
+            closest_d = d
+            closest_idx = i
+        }
+    }
+    let start_idx = if closest_idx + 1u64 < path.len() { closest_idx + 1u64 } else { closest_idx }
+    let target_idx = start_idx
+    for i in start_idx..path.len() {
+        target_idx = i
+        if Vec3.dist(pos, path[i]) >= lookahead_dist {
+            break
+        }
+    }
+    path[target_idx]
+}
+
+/// Evaluates minimum obstacle clearance along a 2D trajectory arc using `PerceivedGrid`.
+fn dwa_arc_clearance(
+    g: PerceivedGrid,
+    pose: Pose,
+    v: f64,
+    w: f64,
+    horizon: f64,
+    radius: f64,
+) -> (bool, f64, f64, f64, f64) {
+    let steps = 5u64
+    let dt_arc = horizon / steps.to_f64()
+    let x = pose.x
+    let y = pose.y
+    let yaw = pose.yaw
+    let min_clear = 10.0
+
+    for _s in 0..steps {
+        yaw = wrap_to_pi(yaw + w * dt_arc)
+        x = x + v * std.f64.cos(yaw) * dt_arc
+        y = y + v * std.f64.sin(yaw) * dt_arc
+        let (ix, iy) = g.world_to_cell(x, y)
+        if !g.is_cell_free(ix, iy, 0.0, .GroundDiffDrive, radius) {
+            return (false, 0.0, x, y, yaw)
+        }
+        // Estimate nearby clearance in 2-cell neighborhood
+        for dy in -2i64..=2i64 {
+            for dx in -2i64..=2i64 {
+                let cx_i = ix + dx
+                let cy_i = iy + dy
+                if !g.in_bounds(cx_i, cy_i) {
+                    let edge_d = std.f64.min(
+                        std.f64.min(x - radius, g.room_width - (x + radius)),
+                        std.f64.min(y - radius, g.room_depth - (y + radius)),
+                    )
+                    if edge_d < min_clear {
+                        min_clear = edge_d
+                    }
+                } else {
+                    let idx = cy_i.to_u64() * g.nx + cx_i.to_u64()
+                    if g.cell_top_z[idx] > 0.0 {
+                        let (wx, wy) = g.cell_to_world(cx_i.to_u64(), cy_i.to_u64())
+                        let d = std.f64.sqrt((wx - x) * (wx - x) + (wy - y) * (wy - y)) - radius - g.resolution * 0.5
+                        if d < min_clear {
+                            min_clear = d
+                        }
+                    }
+                }
+            }
+        }
+    }
+    (true, std.f64.max(min_clear, 0.0), x, y, yaw)
+}
+
+/// Dynamic Window Approach (DWA) local controller for differential-drive ground robots.
+pub fn compute_dwa_command(
+    g: PerceivedGrid,
+    pose: Pose,
+    vel: Velocity,
+    target: Vec3,
+    goal: Vec3,
+    cfg: AgentConfig,
+    dt: f64,
+) -> (GroundCommand, bool) {
+    let d_goal = Vec2.dist(Vec3.xy(Pose.pos(pose)), Vec3.xy(goal))
+    if d_goal <= cfg.goal_tolerance {
+        return (GroundCommand { v: 0.0, omega: 0.0 }, false)
+    }
+
+    let cur_v = Velocity.speed_2d(vel)
+    let dv = cfg.max_accel * std.f64.max(dt, 0.05) * 2.5
+    let dw = cfg.max_accel * 2.5 * std.f64.max(dt, 0.05) * 2.5
+
+    let goal_v_cap = std.f64.min(cfg.max_linear_speed, d_goal * 1.8 + 0.15)
+    let v_min = std.f64.max(0.0, cur_v - dv)
+    let v_max = std.f64.max(v_min, std.f64.min(goal_v_cap, cur_v + dv))
+    let w_min = std.f64.max(-cfg.max_angular_speed, vel.omega_z - dw)
+    let w_max = std.f64.min(cfg.max_angular_speed, vel.omega_z + dw)
+    let horizon = std.f64.clamp(d_goal / std.f64.max(cur_v, 0.5), 0.15, 0.55)
+
+    // Close-range proportional steering into goal_tolerance
+    if d_goal < 0.9 {
+        let desired_yaw = std.f64.atan2(goal.y - pose.y, goal.x - pose.x)
+        let yaw_err = wrap_to_pi(desired_yaw - pose.yaw)
+        let w_cmd = std.f64.clamp(yaw_err * 3.0, -cfg.max_angular_speed, cfg.max_angular_speed)
+        let v_cmd = std.f64.clamp(d_goal * 1.5, 0.15, cfg.max_linear_speed) * std.f64.max(0.0, std.f64.cos(yaw_err))
+        let (ok, _clear, _ex, _ey, _eyaw) = dwa_arc_clearance(g, pose, v_cmd, w_cmd, horizon, cfg.radius)
+        if ok {
+            return (GroundCommand { v: v_cmd, omega: w_cmd }, false)
+        }
+    }
+
+    let best_score = -1e18
+    let best_v = 0.0
+    let best_w = 0.0
+    let found_safe = false
+
+    let nv = 5u64
+    let nw = 9u64
+    for iv in 0..nv {
+        let v = v_min + (v_max - v_min) * (iv.to_f64() / (nv - 1u64).to_f64())
+        for iw in 0..nw {
+            let w = w_min + (w_max - w_min) * (iw.to_f64() / (nw - 1u64).to_f64())
+            let (ok, clear, end_x, end_y, end_yaw) = dwa_arc_clearance(g, pose, v, w, horizon, cfg.radius)
+            if !ok {
+                continue
+            }
+            found_safe = true
+            let desired_yaw = std.f64.atan2(target.y - pose.y, target.x - pose.x)
+            let heading_err = abs_f64(wrap_to_pi(desired_yaw - end_yaw))
+            let heading_score = (std.f64.PI - heading_err) / std.f64.PI
+            let clear_score = std.f64.min(clear, 1.5) / 1.5
+            let speed_score = v / std.f64.max(cfg.max_linear_speed, 0.1)
+            let dist_score = -Vec2.dist(Vec2.new(end_x, end_y), Vec3.xy(target)) * 0.35
+            let stall_penalty = if v < 0.05 && heading_err < 0.9 { -1.2 } else { 0.0 }
+            let score = heading_score * 2.4 + clear_score * 0.5 + speed_score * 1.4 + dist_score + stall_penalty
+            if score > best_score {
+                best_score = score
+                best_v = v
+                best_w = w
+            }
+        }
+    }
+
+    if !found_safe {
+        // Rotate in place toward target if all forward arcs are tight
+        let desired_yaw = std.f64.atan2(target.y - pose.y, target.x - pose.x)
+        let err = wrap_to_pi(desired_yaw - pose.yaw)
+        let w = std.f64.clamp(err * 2.5, -cfg.max_angular_speed, cfg.max_angular_speed)
+        return (GroundCommand { v: 0.0, omega: w }, true)
+    }
+
+    // Slow down smoothly on sharp turns
+    let desired_yaw = std.f64.atan2(target.y - pose.y, target.x - pose.x)
+    let yaw_err = abs_f64(wrap_to_pi(desired_yaw - pose.yaw))
+    let avoiding = yaw_err > 0.65
+    (GroundCommand { v: best_v, omega: best_w }, avoiding)
+}
+
+/// 3D reactive velocity + potential-field avoidance controller for drones.
+pub fn compute_drone_reactive_command(
+    scan: LidarScan,
+    pose: Pose,
+    target: Vec3,
+    goal: Vec3,
+    cfg: AgentConfig,
+) -> (DroneCommand, bool) {
+    let to_goal = Vec3.sub(goal, Pose.pos(pose))
+    let d_goal = Vec3.norm(to_goal)
+    if d_goal <= cfg.goal_tolerance {
+        return (DroneCommand {}, false)
+    }
+
+    let to_target = Vec3.sub(target, Pose.pos(pose))
+    let h_dist = std.f64.sqrt(to_target.x * to_target.x + to_target.y * to_target.y)
+    let desired_vel = if h_dist > 1e-6 || abs_f64(to_target.z) > 1e-6 {
+        let h_goal = Vec2.dist(Vec3.xy(Pose.pos(pose)), Vec3.xy(goal))
+        let h_speed_cap = std.f64.min(cfg.max_linear_speed, h_goal * 1.8 + 0.2)
+        let vx = if h_dist > 1e-6 { (to_target.x / h_dist) * h_speed_cap } else { 0.0 }
+        let vy = if h_dist > 1e-6 { (to_target.y / h_dist) * h_speed_cap } else { 0.0 }
+        let vz = std.f64.clamp(to_target.z * 2.0, -cfg.max_vertical_speed, cfg.max_vertical_speed)
+        Vec3 { x: vx, y: vy, z: vz }
+    } else {
+        Vec3 {}
+    }
+
+    // Repulsive field from close LiDAR hits
+    let rep_x = 0.0
+    let rep_y = 0.0
+    let avoiding = false
+    let safety_d = cfg.radius + 0.45
+    for ray in scan.rays {
+        if ray.hit && ray.dist < safety_d && ray.dist > 1e-4 {
+            avoiding = true
+            let strength = (safety_d - ray.dist) / safety_d
+            rep_x = rep_x - std.f64.cos(ray.angle_rad) * strength * 1.4
+            rep_y = rep_y - std.f64.sin(ray.angle_rad) * strength * 1.4
+        }
+    }
+
+    let vx = desired_vel.x + rep_x
+    let vy = desired_vel.y + rep_y
+    let vz = desired_vel.z
+    let desired_yaw = std.f64.atan2(vy, vx)
+    let yaw_err = wrap_to_pi(desired_yaw - pose.yaw)
+    let yaw_rate = if vx * vx + vy * vy > 0.04 {
+        std.f64.clamp(yaw_err * 2.5, -cfg.max_angular_speed, cfg.max_angular_speed)
+    } else {
+        0.0
+    }
+    (DroneCommand { vx, vy, vz, yaw_rate }, avoiding)
+}
+
+/// ORCA-style reciprocal velocity adjustment for multi-agent collision avoidance.
+pub fn apply_orca_separation(
+    self_idx: u64,
+    poses: Vec<Pose>,
+    vels: Vec<Velocity>,
+    radii: Vec<f64>,
+    desired_vel: Vec3,
+    max_h_speed: f64,
+) -> (Vec3, bool) {
+    let p_i = Pose.pos(poses[self_idx])
+    let r_i = radii[self_idx]
+    let out_vx = desired_vel.x
+    let out_vy = desired_vel.y
+    let out_vz = desired_vel.z
+    let adjusted = false
+
+    for j in 0..poses.len() {
+        if j == self_idx {
+            continue
+        }
+        let p_j = Pose.pos(poses[j])
+        if abs_f64(p_i.z - p_j.z) > (r_i + radii[j] + 0.8) {
+            continue
+        }
+        let rel = Vec3.sub(p_i, p_j)
+        let d = Vec3.norm(rel)
+        let combined_r = r_i + radii[j] + 0.25
+        let horizon_r = combined_r * 2.0
+        if d < horizon_r && d > 1e-6 {
+            let inv_d = 1.0 / d
+            let nx = rel.x * inv_d
+            let ny = rel.y * inv_d
+            let nz = rel.z * inv_d
+            let rel_vx = out_vx - vels[j].vx
+            let rel_vy = out_vy - vels[j].vy
+            let closing = -(rel_vx * nx + rel_vy * ny)
+            let urgency = (horizon_r - d) / horizon_r
+            if closing > 0.0 || d < combined_r * 1.35 {
+                adjusted = true
+                let push = (closing * 0.5 + urgency * 1.6)
+                // Add slight right-hand-rule tangential bias to break head-on symmetry
+                let tx = -ny
+                let ty = nx
+                out_vx = out_vx + nx * push + tx * urgency * 0.75
+                out_vy = out_vy + ny * push + ty * urgency * 0.75
+                if abs_f64(rel.z) > 0.1 {
+                    out_vz = out_vz + nz * push * 0.4
+                }
+            }
+        }
+    }
+
+    let h = std.f64.sqrt(out_vx * out_vx + out_vy * out_vy)
+    if h > max_h_speed && h > 1e-9 {
+        out_vx = out_vx * (max_h_speed / h)
+        out_vy = out_vy * (max_h_speed / h)
+    }
+    (Vec3 { x: out_vx, y: out_vy, z: out_vz }, adjusted)
+}

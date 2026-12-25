@@ -1,0 +1,58 @@
+{
+  "id": "ground_empty_room",
+  "title": "Ground: Empty Room",
+  "description": "Baseline differential-drive navigation across an unobstructed 20m x 16m room.",
+  "room": {
+    "width": 20.0,
+    "depth": 16.0,
+    "ceiling": 6.0,
+    "obstacles": []
+  },
+  "agents": [
+    {
+      "id": 1,
+      "name": "rover_1",
+      "kind": "GroundDiffDrive",
+      "start": {
+        "x": 2.0,
+        "y": 2.0,
+        "z": 0.0,
+        "yaw": 0.4,
+        "pitch": 0.0,
+        "roll": 0.0
+      },
+      "goal": {
+        "x": 17.0,
+        "y": 13.0,
+        "z": 0.0,
+        "yaw": 0.0,
+        "pitch": 0.0,
+        "roll": 0.0
+      },
+      "radius": 0.35,
+      "height": 0.4,
+      "max_linear_speed": 2.0,
+      "max_angular_speed": 2.5,
+      "max_vertical_speed": 1.5,
+      "max_accel": 4.0,
+      "sensor_range": 8.0,
+      "sensor_rays": 36,
+      "inflation_radius": 0.25,
+      "global_planner": "ThetaStar",
+      "local_avoidance": "Dwa",
+      "use_orca": true,
+      "goal_tolerance": 0.35
+    }
+  ],
+  "sim": {
+    "dt": 0.05,
+    "max_time": 60.0,
+    "grid_resolution": 0.4,
+    "z_resolution": 0.6,
+    "seed": 42,
+    "fidelity": "FastDeterministic",
+    "wind_x": 0.0,
+    "wind_y": 0.0,
+    "sensor_noise_std": 0.0
+  }
+}

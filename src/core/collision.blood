@@ -1,0 +1,197 @@
+namespace talon
+
+@derive(Copy, Eq)
+pub struct RayHit {
+    pub dist: f64
+    pub point: Vec3
+    pub hit_obstacle: bool
+    pub obstacle_id: u64
+    pub obstacle_top_z: f64
+}
+
+/// Signed distance from a 3D point (with agent radius) to room walls, floor, and ceiling.
+/// Negative means penetrating a boundary.
+pub fn room_boundary_clearance(room: Room, pos: Vec3, radius: f64, kind: AgentKind) -> f64 {
+    let min_x = pos.x - radius
+    let max_x = room.width - (pos.x + radius)
+    let min_y = pos.y - radius
+    let max_y = room.depth - (pos.y + radius)
+    let xy_clear = std.f64.min(std.f64.min(min_x, max_x), std.f64.min(min_y, max_y))
+    match kind {
+        .GroundDiffDrive => xy_clear,
+        .AerialQuadrotor => {
+            let floor_clear = pos.z - radius
+            let ceil_clear = room.ceiling - (pos.z + radius)
+            std.f64.min(xy_clear, std.f64.min(floor_clear, ceil_clear))
+        }
+    }
+}
+
+/// Signed distance from a 2D point (with agent radius) to a 2D box centered at (obs.x, obs.y).
+fn box_2d_signed_dist(px: f64, py: f64, cx: f64, cy: f64, w: f64, d: f64) -> f64 {
+    let dx = abs_f64(px - cx) - w * 0.5
+    let dy = abs_f64(py - cy) - d * 0.5
+    let out_x = std.f64.max(dx, 0.0)
+    let out_y = std.f64.max(dy, 0.0)
+    let outside = std.f64.sqrt(out_x * out_x + out_y * out_y)
+    let inside = std.f64.min(std.f64.max(dx, dy), 0.0)
+    outside + inside
+}
+
+/// Signed clearance from an agent sphere/circle at `pos` with `radius` to a single obstacle.
+/// Positive means clear; negative means colliding.
+pub fn obstacle_clearance(obs: Obstacle, pos: Vec3, radius: f64, kind: AgentKind) -> f64 {
+    match obs.shape {
+        .Box { width, depth } => {
+            let d_xy = box_2d_signed_dist(pos.x, pos.y, obs.x, obs.y, width, depth)
+            match kind {
+                .GroundDiffDrive => d_xy - radius,
+                .AerialQuadrotor => {
+                    let z_mid = obs.z_base + obs.height * 0.5
+                    let dz = abs_f64(pos.z - z_mid) - obs.height * 0.5
+                    let ox = std.f64.max(d_xy, 0.0)
+                    let oz = std.f64.max(dz, 0.0)
+                    let outside = std.f64.sqrt(ox * ox + oz * oz)
+                    let inside = std.f64.min(std.f64.max(d_xy, dz), 0.0)
+                    (outside + inside) - radius
+                }
+            }
+        },
+        .Cylinder { radius: obs_r } => {
+            let dx = pos.x - obs.x
+            let dy = pos.y - obs.y
+            let d_xy = std.f64.sqrt(dx * dx + dy * dy) - obs_r
+            match kind {
+                .GroundDiffDrive => d_xy - radius,
+                .AerialQuadrotor => {
+                    let z_mid = obs.z_base + obs.height * 0.5
+                    let dz = abs_f64(pos.z - z_mid) - obs.height * 0.5
+                    let ox = std.f64.max(d_xy, 0.0)
+                    let oz = std.f64.max(dz, 0.0)
+                    let outside = std.f64.sqrt(ox * ox + oz * oz)
+                    let inside = std.f64.min(std.f64.max(d_xy, dz), 0.0)
+                    (outside + inside) - radius
+                }
+            }
+        },
+        .KeepOutSphere { radius: obs_r } => {
+            match kind {
+                .GroundDiffDrive => {
+                    let dx = pos.x - obs.x
+                    let dy = pos.y - obs.y
+                    std.f64.sqrt(dx * dx + dy * dy) - (obs_r + radius)
+                },
+                .AerialQuadrotor => {
+                    let cz = obs.z_base + obs.height * 0.5
+                    let dx = pos.x - obs.x
+                    let dy = pos.y - obs.y
+                    let dz = pos.z - cz
+                    std.f64.sqrt(dx * dx + dy * dy + dz * dz) - (obs_r + radius)
+                }
+            }
+        },
+    }
+}
+
+/// Minimum signed clearance across room boundaries and all obstacles.
+pub fn room_clearance(room: Room, pos: Vec3, radius: f64, kind: AgentKind) -> f64 {
+    let min_c = room_boundary_clearance(room, pos, radius, kind)
+    for obs in room.obstacles {
+        let c = obstacle_clearance(obs, pos, radius, kind)
+        if c < min_c {
+            min_c = c
+        }
+    }
+    min_c
+}
+
+/// Minimum signed clearance considering only obstacles known at start (for offline checks).
+pub fn room_known_clearance(room: Room, pos: Vec3, radius: f64, kind: AgentKind) -> f64 {
+    let min_c = room_boundary_clearance(room, pos, radius, kind)
+    for obs in room.obstacles {
+        if obs.known_at_start {
+            let c = obstacle_clearance(obs, pos, radius, kind)
+            if c < min_c {
+                min_c = c
+            }
+        }
+    }
+    min_c
+}
+
+pub fn is_pose_free(room: Room, pos: Vec3, radius: f64, kind: AgentKind) -> bool {
+    room_clearance(room, pos, radius, kind) > 0.0
+}
+
+/// Analytical segment clearance check sampled at fine intervals along [a, b].
+pub fn segment_is_clear(room: Room, a: Vec3, b: Vec3, radius: f64, kind: AgentKind) -> bool {
+    let dist = Vec3.dist(a, b)
+    if dist < 1e-6 {
+        return is_pose_free(room, a, radius, kind)
+    }
+    let step = std.f64.max(0.05, radius * 0.35)
+    let steps_f = std.f64.ceil(dist / step)
+    let n = steps_f.to_u64()
+    let count = if n < 2u64 { 2u64 } else { n }
+    for i in 0..=count {
+        let t = i.to_f64() / count.to_f64()
+        let p = Vec3 {
+            x: a.x + (b.x - a.x) * t,
+            y: a.y + (b.y - a.y) * t,
+            z: a.z + (b.z - a.z) * t,
+        }
+        if !is_pose_free(room, p, radius, kind) {
+            return false
+        }
+    }
+    true
+}
+
+/// Raycast from `origin` along unit direction `dir` up to `max_range`.
+/// Uses sphere-tracing (analytical SDF marching) against exact room & obstacle SDFs.
+pub fn raycast_room(
+    room: Room,
+    origin: Vec3,
+    dir: Vec3,
+    max_range: f64,
+    kind: AgentKind,
+) -> Option<RayHit> {
+    let dir_len = Vec3.norm(dir)
+    if dir_len < 1e-9 {
+        return .None
+    }
+    let u = Vec3.scale(dir, 1.0 / dir_len)
+    let t = 0.05
+    let max_iters = 96u64
+    for _iter in 0..max_iters {
+        if t >= max_range {
+            return .None
+        }
+        let p = Vec3.add(origin, Vec3.scale(u, t))
+        let wall_c = room_boundary_clearance(room, p, 0.0, kind)
+        let min_c = wall_c
+        let hit_obs = false
+        let hit_id = 0u64
+        let hit_top_z = room.ceiling
+        for obs in room.obstacles {
+            let oc = obstacle_clearance(obs, p, 0.0, kind)
+            if oc < min_c {
+                min_c = oc
+                hit_obs = true
+                hit_id = obs.id
+                hit_top_z = obs.z_base + obs.height
+            }
+        }
+        if min_c <= 0.02 {
+            return .Some(RayHit {
+                dist: t,
+                point: p,
+                hit_obstacle: hit_obs,
+                obstacle_id: hit_id,
+                obstacle_top_z: hit_top_z,
+            })
+        }
+        t = t + std.f64.max(min_c * 0.9, 0.04)
+    }
+    .None
+}

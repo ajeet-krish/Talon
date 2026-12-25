@@ -1,0 +1,94 @@
+namespace talon
+
+test "scenario 1: ground empty room" {
+    let w = SimWorld.new(scenario_ground_empty_room())
+    w.run_to_completion()
+    let rep = w.report()
+    let _ = dbg(std.json.encode(rep))
+    assert rep.all_goals_reached
+    assert rep.total_collisions == 0u64
+}
+
+test "scenario 2: ground narrow passage" {
+    let w = SimWorld.new(scenario_ground_narrow_passage())
+    w.run_to_completion()
+    let rep = w.report()
+    let _ = dbg(std.json.encode(rep))
+    assert rep.all_goals_reached
+    assert rep.total_collisions == 0u64
+}
+
+test "scenario 3: drone overflight" {
+    let w = SimWorld.new(scenario_drone_overflight())
+    w.run_to_completion()
+    let rep = w.report()
+    let _ = dbg(std.json.encode(rep))
+    assert rep.all_goals_reached
+    assert rep.total_collisions == 0u64
+    // Verify the drone actually climbed above the 1.6m barrier
+    let max_z = 0.0
+    for pt in w.agents[0u64].actual_path {
+        if pt.z > max_z {
+            max_z = pt.z
+        }
+    }
+    assert max_z > 1.8
+}
+
+test "scenario 4: drone keepout clutter" {
+    let w = SimWorld.new(scenario_drone_keepout_clutter())
+    w.run_to_completion()
+    let rep = w.report()
+    let _ = dbg(std.json.encode(rep))
+    assert rep.all_goals_reached
+    assert rep.total_collisions == 0u64
+}
+
+test "scenario 5: unknown obstacle replan" {
+    let w = SimWorld.new(scenario_unknown_obstacle_replan())
+    w.run_to_completion()
+    let rep = w.report()
+    let _ = dbg(std.json.encode(rep))
+    assert rep.all_goals_reached
+    assert rep.total_collisions == 0u64
+    assert rep.total_replans >= 1u64
+}
+
+test "scenario 6: multi agent mixed room" {
+    let w = SimWorld.new(scenario_multi_agent_mixed())
+    w.run_to_completion()
+    let rep = w.report()
+    let _ = dbg(std.json.encode(rep))
+    assert rep.all_goals_reached
+    assert rep.total_collisions == 0u64
+}
+
+test "rrt star reaches goal" {
+    let sc = scenario_ground_narrow_passage()
+    sc.agents[0u64].global_planner = .RrtStar
+    let w = SimWorld.new(sc)
+    w.run_to_completion()
+    let rep = w.report()
+    let _ = dbg(std.json.encode(rep))
+    assert rep.all_goals_reached
+    assert rep.total_collisions == 0u64
+}
+
+test "deterministic replay parity property" {
+    verify.property(seed: 202u64, trials: 6u64) { mut t =>
+        let idx = t.pick(6u64)
+        let scenarios = builtin_scenarios()
+        let sc_a = scenarios[idx].clone()
+        let sc_b = scenarios[idx].clone()
+        let w_a = SimWorld.new(sc_a)
+        let w_b = SimWorld.new(sc_b)
+        w_a.run_to_completion()
+        w_b.run_to_completion()
+        let rep_a = w_a.report()
+        let rep_b = w_b.report()
+        rep_a.total_time == rep_b.total_time
+            && rep_a.total_path_length == rep_b.total_path_length
+            && rep_a.total_collisions == rep_b.total_collisions
+            && rep_a.total_replans == rep_b.total_replans
+    }
+}

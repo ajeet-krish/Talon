@@ -1,5 +1,15 @@
 namespace talon
 
+pub fn export_builtin_scenarios() needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad } {
+    std.sys.Fs.make_dir_all("scenarios")?
+    for sc in builtin_scenarios() {
+        let raw = std.json.encode(sc)
+        let pretty = std.json.format_pretty(raw)?
+        let path = "scenarios/${sc.id}.json"
+        std.sys.write_text(path, pretty)?
+    }
+}
+
 pub struct CliStub {
     pub ready: bool = true
 }

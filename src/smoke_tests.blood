@@ -1,12 +1,10 @@
 namespace talon
 
-test "module stubs compile" {
-    let c = CoreStub {}
-    let a = AgentStub {}
-    let p = PerceptionStub {}
-    let pl = PlannerStub {}
-    let s = SimStub {}
-    let cl = CliStub {}
-    let u = UiStub {}
-    assert c.ready && a.ready && p.ready && pl.ready && s.ready && cl.ready && u.ready
+test "core types and dynamics compile" {
+    let p = Pose { x: 1.0, y: 2.0, z: 0.0, yaw: 0.0, pitch: 0.0, roll: 0.0 }
+    let v = Velocity {}
+    let cfg = AgentConfig {}
+    let sim_cfg = SimConfig {}
+    let res = step_ground(p, v, GroundCommand { v: 1.0, omega: 0.0 }, cfg, sim_cfg)
+    assert res.pose.x > 1.0
 }

@@ -1,0 +1,124 @@
+namespace talon
+
+@derive(Copy, Eq)
+struct RrtNode {
+    pos: Vec3
+    parent: i64
+    cost: f64
+}
+
+/// Deterministic seeded RRT* planner (2D for ground, 3D for drone) over `PerceivedGrid`.
+pub fn plan_rrt_star(
+    g: PerceivedGrid,
+    start: Vec3,
+    goal: Vec3,
+    kind: AgentKind,
+    clearance_radius: f64,
+    seed: u64,
+) -> Vec<Vec3> {
+    if grid_segment_is_clear(g, start, goal, kind, clearance_radius) {
+        return [start, goal]
+    }
+    let rng = Rng.new(seed)
+    let nodes: Vec<RrtNode> = [RrtNode { pos: start, parent: -1, cost: 0.0 }]
+    let max_iters = 450u64
+    let step_len = 1.6
+    let rewire_r = 2.6
+    let best_goal_idx = -1i64
+    let best_goal_cost = 1e18
+
+    for _iter in 0..max_iters {
+        let sample = if rng.next_f64() < 0.18 {
+            goal
+        } else {
+            let rx = rng.range_f64(clearance_radius, g.room_width - clearance_radius)
+            let ry = rng.range_f64(clearance_radius, g.room_depth - clearance_radius)
+            let rz = match kind {
+                .GroundDiffDrive => 0.0,
+                .AerialQuadrotor => rng.range_f64(clearance_radius, g.room_ceiling - clearance_radius),
+            }
+            Vec3 { x: rx, y: ry, z: rz }
+        }
+
+        // Find nearest node
+        let near_idx = 0u64
+        let near_d = Vec3.dist(nodes[0u64].pos, sample)
+        for i in 1..nodes.len() {
+            let d = Vec3.dist(nodes[i].pos, sample)
+            if d < near_d {
+                near_d = d
+                near_idx = i
+            }
+        }
+        if near_d < 1e-6 {
+            continue
+        }
+        let step_d = std.f64.min(step_len, near_d)
+        let dir = Vec3.scale(Vec3.sub(sample, nodes[near_idx].pos), step_d / near_d)
+        let new_pos = Vec3.add(nodes[near_idx].pos, dir)
+        if !grid_segment_is_clear(g, nodes[near_idx].pos, new_pos, kind, clearance_radius) {
+            continue
+        }
+
+        // Choose best parent in rewire radius
+        let best_p = near_idx
+        let best_c = nodes[near_idx].cost + Vec3.dist(nodes[near_idx].pos, new_pos)
+        for i in 0..nodes.len() {
+            let d = Vec3.dist(nodes[i].pos, new_pos)
+            if d <= rewire_r {
+                let c = nodes[i].cost + d
+                if c < best_c && grid_segment_is_clear(g, nodes[i].pos, new_pos, kind, clearance_radius) {
+                    best_p = i
+                    best_c = c
+                }
+            }
+        }
+        let new_idx = nodes.len()
+        nodes.push(RrtNode { pos: new_pos, parent: best_p.to_i64(), cost: best_c })
+
+        // Rewire neighbors
+        for i in 0..new_idx {
+            let d = Vec3.dist(nodes[i].pos, new_pos)
+            if d <= rewire_r {
+                let new_c = best_c + d
+                if new_c < nodes[i].cost && grid_segment_is_clear(g, new_pos, nodes[i].pos, kind, clearance_radius) {
+                    nodes[i].parent = new_idx.to_i64()
+                    nodes[i].cost = new_c
+                }
+            }
+        }
+
+        // Check connection to goal
+        let d_goal = Vec3.dist(new_pos, goal)
+        if d_goal <= 2.5 && grid_segment_is_clear(g, new_pos, goal, kind, clearance_radius) {
+            let total_c = best_c + d_goal
+            if total_c < best_goal_cost {
+                best_goal_cost = total_c
+                best_goal_idx = new_idx.to_i64()
+            }
+        }
+    }
+
+    if best_goal_idx < 0 {
+        // Fallback to A* if RRT* didn't connect within budget
+        return match kind {
+            .GroundDiffDrive => plan_astar_2d(g, start, goal, clearance_radius),
+            .AerialQuadrotor => plan_astar_3d(g, start, goal, clearance_radius, 0.6),
+        }
+    }
+
+    let rev: Vec<Vec3> = [goal]
+    let cur = best_goal_idx
+    while cur >= 0 {
+        let u = cur.to_u64()
+        rev.push(nodes[u].pos)
+        cur = nodes[u].parent
+    }
+    let path: Vec<Vec3> = []
+    let i = rev.len()
+    while i > 0u64 {
+        i = i - 1u64
+        path.push(rev[i])
+    }
+    smooth_path_theta(g, path, kind, clearance_radius)
+}

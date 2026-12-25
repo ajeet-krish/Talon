@@ -1,5 +1,458 @@
 namespace talon
 
-pub struct SimStub {
-    pub ready: bool = true
+pub struct AgentRuntime {
+    pub cfg: AgentConfig
+    pub pose: Pose
+    pub vel: Velocity
+    pub grid: PerceivedGrid
+    pub last_scan: LidarScan
+    pub global_path: Vec<Vec3>
+    pub waypoint_idx: u64
+    pub actual_path: Vec<Vec3>
+    pub status: PlannerStatus
+    pub goal_reached: bool
+    pub time_to_goal: f64
+    pub path_length: f64
+    pub min_clearance: f64
+    pub collision_count: u64
+    pub replan_count: u64
+    pub control_effort: f64
+    pub in_collision_now: bool
+}
+
+pub struct AgentSnapshot {
+    pub id: u64
+    pub pose: Pose
+    pub vel: Velocity
+    pub status: PlannerStatus
+    pub goal_reached: bool
+    pub min_clearance: f64
+    pub distance_to_goal: f64
+}
+
+pub struct SimFrame {
+    pub step_idx: u64
+    pub time: f64
+    pub agents: Vec<AgentSnapshot>
+}
+
+@derive(std.Json)
+pub struct AgentMetrics {
+    pub id: u64
+    pub name: str
+    pub kind: AgentKind
+    pub goal_reached: bool
+    pub time_to_goal: f64
+    pub path_length: f64
+    pub min_clearance: f64
+    pub collision_count: u64
+    pub replan_count: u64
+    pub control_effort: f64
+    pub final_dist_to_goal: f64
+}
+
+@derive(std.Json)
+pub struct RunReport {
+    pub scenario_id: str
+    pub total_time: f64
+    pub steps: u64
+    pub all_goals_reached: bool
+    pub total_collisions: u64
+    pub total_replans: u64
+    pub min_clearance: f64
+    pub total_path_length: f64
+    pub total_control_effort: f64
+    pub agents: Vec<AgentMetrics>
+}
+
+@derive(std.Json)
+pub struct AbComparison {
+    pub a_id: str
+    pub b_id: str
+    pub delta_time: f64
+    pub delta_path_length: f64
+    pub delta_min_clearance: f64
+    pub delta_control_effort: f64
+    pub delta_collisions: i64
+    pub delta_replans: i64
+}
+
+pub struct SimWorld {
+    pub scenario_id: str
+    pub room: Room
+    pub sim_cfg: SimConfig
+    pub time: f64
+    pub step_idx: u64
+    pub agents: Vec<AgentRuntime>
+    pub frames: Vec<SimFrame>
+    pub finished: bool
+}
+
+fn agent_distance_to_goal(pose: Pose, cfg: AgentConfig) -> f64 {
+    match cfg.kind {
+        .GroundDiffDrive => Vec2.dist(Vec3.xy(Pose.pos(pose)), Vec3.xy(Pose.pos(cfg.goal))),
+        .AerialQuadrotor => Vec3.dist(Pose.pos(pose), Pose.pos(cfg.goal)),
+    }
+}
+
+pub fn SimWorld.new(sc: Scenario) -> SimWorld {
+    let agents: Vec<AgentRuntime> = []
+    for ac in sc.agents {
+        let grid = PerceivedGrid.from_room_known(sc.room, sc.sim.grid_resolution)
+        let start_pos = Pose.pos(ac.start)
+        let goal_pos = Pose.pos(ac.goal)
+        let path = plan_global_path(grid, start_pos, goal_pos, ac, sc.sim)
+        let init_clear = room_clearance(sc.room, start_pos, ac.radius, ac.kind)
+        let status = if path.len() > 0u64 { PlannerStatus.Following } else { PlannerStatus.FailedBlocked }
+        agents.push(AgentRuntime {
+            cfg: ac.clone(),
+            pose: ac.start,
+            vel: Velocity {},
+            grid,
+            last_scan: LidarScan {},
+            global_path: path,
+            waypoint_idx: 1u64,
+            actual_path: [start_pos],
+            status,
+            goal_reached: false,
+            time_to_goal: 0.0,
+            path_length: 0.0,
+            min_clearance: init_clear,
+            collision_count: 0u64,
+            replan_count: 0u64,
+            control_effort: 0.0,
+            in_collision_now: init_clear <= 0.0,
+        })
+    }
+
+    let world = SimWorld {
+        scenario_id: sc.id.clone(),
+        room: sc.room.clone(),
+        sim_cfg: sc.sim,
+        time: 0.0,
+        step_idx: 0u64,
+        agents,
+        frames: [],
+        finished: false,
+    }
+    world.record_frame()
+    world
+}
+
+fn SimWorld.record_frame(mut w: SimWorld) {
+    let snaps: Vec<AgentSnapshot> = []
+    for a in w.agents {
+        snaps.push(AgentSnapshot {
+            id: a.cfg.id,
+            pose: a.pose,
+            vel: a.vel,
+            status: a.status,
+            goal_reached: a.goal_reached,
+            min_clearance: a.min_clearance,
+            distance_to_goal: agent_distance_to_goal(a.pose, a.cfg),
+        })
+    }
+    w.frames.push(SimFrame {
+        step_idx: w.step_idx,
+        time: w.time,
+        agents: snaps,
+    })
+}
+
+fn update_moving_obstacles(mut room: Room, dt: f64) {
+    for obs in mut room.obstacles {
+        if abs_f64(obs.vx) > 1e-6 || abs_f64(obs.vy) > 1e-6 {
+            obs.x = obs.x + obs.vx * dt
+            obs.y = obs.y + obs.vy * dt
+            if obs.x < 1.0 || obs.x > room.width - 1.0 {
+                obs.vx = -obs.vx
+                obs.x = std.f64.clamp(obs.x, 1.0, room.width - 1.0)
+            }
+            if obs.y < 1.0 || obs.y > room.depth - 1.0 {
+                obs.vy = -obs.vy
+                obs.y = std.f64.clamp(obs.y, 1.0, room.depth - 1.0)
+            }
+        }
+    }
+}
+
+pub fn SimWorld.step(mut w: SimWorld) {
+    if w.finished {
+        return
+    }
+    let dt = w.sim_cfg.dt
+    update_moving_obstacles(mut w.room, dt)
+
+    // Snapshot poses/vels/radii for ORCA multi-agent avoidance
+    let poses: Vec<Pose> = []
+    let vels: Vec<Velocity> = []
+    let radii: Vec<f64> = []
+    for a in w.agents {
+        poses.push(a.pose)
+        vels.push(a.vel)
+        radii.push(a.cfg.radius)
+    }
+
+    let n_agents = w.agents.len()
+    let all_done = true
+
+    for i in 0..n_agents {
+        if w.agents[i].goal_reached {
+            continue
+        }
+        all_done = false
+
+        // 1. Onboard LiDAR perception
+        w.agents[i].last_scan = scan_lidar(w.room, w.agents[i].pose, w.agents[i].cfg)
+        let map_changed = w.agents[i].grid.update_from_scan(w.agents[i].last_scan)
+
+        // 2. Replan if map changed & path is now blocked (or no path yet)
+        let need_replan = w.agents[i].global_path.len() < 2u64
+            || (map_changed && !is_path_valid(w.agents[i].grid, w.agents[i].global_path, w.agents[i].pose, w.agents[i].cfg))
+        if need_replan {
+            w.agents[i].status = PlannerStatus.Replanning
+            let new_path = plan_global_path(
+                w.agents[i].grid,
+                Pose.pos(w.agents[i].pose),
+                Pose.pos(w.agents[i].cfg.goal),
+                w.agents[i].cfg,
+                w.sim_cfg,
+            )
+            if new_path.len() >= 2u64 {
+                w.agents[i].global_path = new_path
+                w.agents[i].waypoint_idx = 1u64
+                w.agents[i].replan_count = w.agents[i].replan_count + 1u64
+            } else {
+                w.agents[i].status = PlannerStatus.FailedBlocked
+            }
+        }
+
+        let target = if w.agents[i].global_path.len() >= 2u64 {
+            let wp_i = w.agents[i].waypoint_idx
+            if wp_i >= w.agents[i].global_path.len() {
+                wp_i = w.agents[i].global_path.len() - 1u64
+            }
+            while wp_i + 1u64 < w.agents[i].global_path.len() {
+                let wp = w.agents[i].global_path[wp_i]
+                let d_wp = match w.agents[i].cfg.kind {
+                    .GroundDiffDrive => Vec2.dist(Vec3.xy(Pose.pos(w.agents[i].pose)), Vec3.xy(wp)),
+                    .AerialQuadrotor => Vec3.dist(Pose.pos(w.agents[i].pose), wp),
+                }
+                if d_wp < 1.1 {
+                    wp_i = wp_i + 1u64
+                } else {
+                    break
+                }
+            }
+            w.agents[i].waypoint_idx = wp_i
+            w.agents[i].global_path[wp_i]
+        } else {
+            Pose.pos(w.agents[i].cfg.goal)
+        }
+
+        // 3. Local control + optional ORCA multi-agent separation + dynamics step
+        let prev_pos = Pose.pos(w.agents[i].pose)
+        let step_res = match w.agents[i].cfg.kind {
+            .GroundDiffDrive => {
+                let (cmd, avoiding) = compute_dwa_command(
+                    w.agents[i].grid,
+                    w.agents[i].pose,
+                    w.agents[i].vel,
+                    target,
+                    Pose.pos(w.agents[i].cfg.goal),
+                    w.agents[i].cfg,
+                    dt,
+                )
+                let final_cmd = if w.agents[i].cfg.use_orca && n_agents > 1u64 {
+                    let des_vx = cmd.v * std.f64.cos(w.agents[i].pose.yaw)
+                    let des_vy = cmd.v * std.f64.sin(w.agents[i].pose.yaw)
+                    let (adj, orca_hit) = apply_orca_separation(
+                        i,
+                        poses,
+                        vels,
+                        radii,
+                        Vec3 { x: des_vx, y: des_vy, z: 0.0 },
+                        w.agents[i].cfg.max_linear_speed,
+                    )
+                    if orca_hit {
+                        avoiding = true
+                        let adj_speed = std.f64.sqrt(adj.x * adj.x + adj.y * adj.y)
+                        let adj_yaw = std.f64.atan2(adj.y, adj.x)
+                        let yaw_err = wrap_to_pi(adj_yaw - w.agents[i].pose.yaw)
+                        let w_cmd = std.f64.clamp(yaw_err * 2.8, -w.agents[i].cfg.max_angular_speed, w.agents[i].cfg.max_angular_speed)
+                        let v_scale = std.f64.max(0.45, std.f64.cos(yaw_err))
+                        let orca_cmd = GroundCommand { v: adj_speed * v_scale, omega: w_cmd }
+                        let (safe, _c, _ex, _ey, _eyaw) = dwa_arc_clearance(
+                            w.agents[i].grid,
+                            w.agents[i].pose,
+                            orca_cmd.v,
+                            orca_cmd.omega,
+                            0.35,
+                            w.agents[i].cfg.radius,
+                        )
+                        if safe { orca_cmd } else { GroundCommand { v: 0.0, omega: w_cmd } }
+                    } else {
+                        cmd
+                    }
+                } else {
+                    cmd
+                }
+                if avoiding {
+                    w.agents[i].status = PlannerStatus.Avoiding
+                } else if w.agents[i].status != PlannerStatus.FailedBlocked {
+                    w.agents[i].status = PlannerStatus.Following
+                }
+                step_ground(w.agents[i].pose, w.agents[i].vel, final_cmd, w.agents[i].cfg, w.sim_cfg)
+            },
+            .AerialQuadrotor => {
+                let (cmd, avoiding) = compute_drone_reactive_command(
+                    w.agents[i].last_scan,
+                    w.agents[i].pose,
+                    target,
+                    Pose.pos(w.agents[i].cfg.goal),
+                    w.agents[i].cfg,
+                )
+                let final_cmd = if w.agents[i].cfg.use_orca && n_agents > 1u64 {
+                    let (adj, orca_hit) = apply_orca_separation(
+                        i,
+                        poses,
+                        vels,
+                        radii,
+                        Vec3 { x: cmd.vx, y: cmd.vy, z: cmd.vz },
+                        w.agents[i].cfg.max_linear_speed,
+                    )
+                    if orca_hit {
+                        avoiding = true
+                        DroneCommand { vx: adj.x, vy: adj.y, vz: adj.z, yaw_rate: cmd.yaw_rate }
+                    } else {
+                        cmd
+                    }
+                } else {
+                    cmd
+                }
+                if avoiding {
+                    w.agents[i].status = PlannerStatus.Avoiding
+                } else if w.agents[i].status != PlannerStatus.FailedBlocked {
+                    w.agents[i].status = PlannerStatus.Following
+                }
+                step_drone(w.agents[i].pose, w.agents[i].vel, final_cmd, w.agents[i].cfg, w.sim_cfg, w.room.ceiling)
+            }
+        }
+
+        w.agents[i].pose = step_res.pose
+        w.agents[i].vel = step_res.vel
+        w.agents[i].control_effort = w.agents[i].control_effort + step_res.effort
+        let new_pos = Pose.pos(w.agents[i].pose)
+        w.agents[i].path_length = w.agents[i].path_length + Vec3.dist(prev_pos, new_pos)
+        w.agents[i].actual_path.push(new_pos)
+
+        // 4. Clearance & collision check (walls/obstacles + other agents)
+        let c = room_clearance(w.room, new_pos, w.agents[i].cfg.radius, w.agents[i].cfg.kind)
+        for j in 0..n_agents {
+            if j != i {
+                let other_p = poses[j]
+                let d_agents = Vec3.dist(new_pos, Pose.pos(other_p)) - (w.agents[i].cfg.radius + radii[j])
+                if d_agents < c {
+                    c = d_agents
+                }
+            }
+        }
+        if c < w.agents[i].min_clearance {
+            w.agents[i].min_clearance = c
+        }
+        if c <= 0.0 {
+            if !w.agents[i].in_collision_now {
+                w.agents[i].collision_count = w.agents[i].collision_count + 1u64
+                w.agents[i].in_collision_now = true
+            }
+            w.agents[i].status = PlannerStatus.Collided
+        } else {
+            w.agents[i].in_collision_now = false
+        }
+
+        // 5. Goal check
+        let d_goal = agent_distance_to_goal(w.agents[i].pose, w.agents[i].cfg)
+        if d_goal <= w.agents[i].cfg.goal_tolerance {
+            w.agents[i].goal_reached = true
+            w.agents[i].time_to_goal = w.time + dt
+            w.agents[i].vel = Velocity {}
+            w.agents[i].status = PlannerStatus.GoalReached
+        }
+    }
+
+    w.time = w.time + dt
+    w.step_idx = w.step_idx + 1u64
+    w.record_frame()
+
+    if all_done || w.time >= w.sim_cfg.max_time {
+        w.finished = true
+    }
+}
+
+pub fn SimWorld.run_to_completion(mut w: SimWorld) {
+    while !w.finished {
+        w.step()
+    }
+}
+
+pub fn SimWorld.report(w: SimWorld) -> RunReport {
+    let agent_metrics: Vec<AgentMetrics> = []
+    let all_ok = true
+    let tot_col = 0u64
+    let tot_rep = 0u64
+    let min_c = 1e9
+    let tot_len = 0.0
+    let tot_eff = 0.0
+
+    for a in w.agents {
+        if !a.goal_reached {
+            all_ok = false
+        }
+        tot_col = tot_col + a.collision_count
+        tot_rep = tot_rep + a.replan_count
+        if a.min_clearance < min_c {
+            min_c = a.min_clearance
+        }
+        tot_len = tot_len + a.path_length
+        tot_eff = tot_eff + a.control_effort
+        agent_metrics.push(AgentMetrics {
+            id: a.cfg.id,
+            name: a.cfg.name.clone(),
+            kind: a.cfg.kind,
+            goal_reached: a.goal_reached,
+            time_to_goal: a.time_to_goal,
+            path_length: a.path_length,
+            min_clearance: a.min_clearance,
+            collision_count: a.collision_count,
+            replan_count: a.replan_count,
+            control_effort: a.control_effort,
+            final_dist_to_goal: agent_distance_to_goal(a.pose, a.cfg),
+        })
+    }
+
+    RunReport {
+        scenario_id: w.scenario_id.clone(),
+        total_time: w.time,
+        steps: w.step_idx,
+        all_goals_reached: all_ok,
+        total_collisions: tot_col,
+        total_replans: tot_rep,
+        min_clearance: min_c,
+        total_path_length: tot_len,
+        total_control_effort: tot_eff,
+        agents: agent_metrics,
+    }
+}
+
+pub fn compare_runs(a: RunReport, b: RunReport) -> AbComparison {
+    AbComparison {
+        a_id: a.scenario_id.clone(),
+        b_id: b.scenario_id.clone(),
+        delta_time: b.total_time - a.total_time,
+        delta_path_length: b.total_path_length - a.total_path_length,
+        delta_min_clearance: b.min_clearance - a.min_clearance,
+        delta_control_effort: b.total_control_effort - a.total_control_effort,
+        delta_collisions: b.total_collisions.to_i64() - a.total_collisions.to_i64(),
+        delta_replans: b.total_replans.to_i64() - a.total_replans.to_i64(),
+    }
 }

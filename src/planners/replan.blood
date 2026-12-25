@@ -1,0 +1,55 @@
+namespace talon
+
+/// Dispatches global path planning according to `cfg.global_planner` and `cfg.kind`.
+pub fn plan_global_path(
+    g: PerceivedGrid,
+    start: Vec3,
+    goal: Vec3,
+    cfg: AgentConfig,
+    sim_cfg: SimConfig,
+) -> Vec<Vec3> {
+    let clearance = cfg.radius + cfg.inflation_radius
+    match cfg.global_planner {
+        .AStar => match cfg.kind {
+            .GroundDiffDrive => plan_astar_2d(g, start, goal, clearance),
+            .AerialQuadrotor => plan_astar_3d(g, start, goal, clearance, sim_cfg.z_resolution),
+        },
+        .ThetaStar => {
+            let raw = match cfg.kind {
+                .GroundDiffDrive => plan_astar_2d(g, start, goal, clearance),
+                .AerialQuadrotor => plan_astar_3d(g, start, goal, clearance, sim_cfg.z_resolution),
+            }
+            smooth_path_theta(g, raw, cfg.kind, clearance)
+        },
+        .RrtStar => plan_rrt_star(g, start, goal, cfg.kind, clearance, sim_cfg.seed + cfg.id * 17u64),
+    }
+}
+
+/// Checks whether the remaining global path is still valid in `PerceivedGrid`.
+pub fn is_path_valid(
+    g: PerceivedGrid,
+    path: Vec<Vec3>,
+    pose: Pose,
+    cfg: AgentConfig,
+) -> bool {
+    if path.len() < 2u64 {
+        return false
+    }
+    let clearance = cfg.radius + cfg.inflation_radius * 0.75
+    let pos = Pose.pos(pose)
+    let closest_idx = 0u64
+    let closest_d = Vec3.dist(pos, path[0u64])
+    for i in 1..path.len() {
+        let d = Vec3.dist(pos, path[i])
+        if d < closest_d {
+            closest_d = d
+            closest_idx = i
+        }
+    }
+    for i in closest_idx..(path.len() - 1u64) {
+        if !grid_segment_is_clear(g, path[i], path[i + 1u64], cfg.kind, clearance) {
+            return false
+        }
+    }
+    true
+}

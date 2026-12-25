@@ -1,0 +1,80 @@
+namespace talon
+
+test "wrap_to_pi bounds" {
+    let a = wrap_to_pi(std.f64.PI * 3.0)
+    assert abs_f64(abs_f64(a) - std.f64.PI) < 1e-6
+    let b = wrap_to_pi(-std.f64.PI * 2.5)
+    assert abs_f64(b - (-std.f64.HALF_PI)) < 1e-6
+}
+
+test "dwa empty room single step" {
+    let sc = scenario_ground_empty_room()
+    let g = PerceivedGrid.from_room_known(sc.room, sc.sim.grid_resolution)
+    let ac = sc.agents[0u64]
+    let (cmd, _av) = compute_dwa_command(g, ac.start, Velocity {}, Pose.pos(ac.goal), Pose.pos(ac.goal), ac, 0.05)
+    let _ = dbg("cmd=(${cmd.v},${cmd.omega})")
+    assert cmd.v > 0.1
+    assert abs_f64(cmd.omega) < 1.0
+}
+
+test "box and cylinder 2D/3D clearance" {
+    let room = Room {
+        width: 20.0,
+        depth: 16.0,
+        ceiling: 6.0,
+        obstacles: [
+            Obstacle { id: 1u64, x: 10.0, y: 8.0, z_base: 0.0, height: 1.5, shape: .Box { width: 2.0, depth: 2.0 } },
+            Obstacle { id: 2u64, x: 5.0, y: 5.0, z_base: 2.0, height: 2.0, shape: .KeepOutSphere { radius: 1.0 } },
+        ],
+    }
+    // Ground robot at box center is colliding; above box (z=3.0) drone is clear
+    assert room_clearance(room, Vec3 { x: 10.0, y: 8.0, z: 0.0 }, 0.35, .GroundDiffDrive) < 0.0
+    assert room_clearance(room, Vec3 { x: 10.0, y: 8.0, z: 3.0 }, 0.35, .AerialQuadrotor) > 0.5
+    // Keep-out sphere at (5, 5, 3) blocks drone at z=3, clear at z=0.5
+    assert room_clearance(room, Vec3 { x: 5.0, y: 5.0, z: 3.0 }, 0.35, .AerialQuadrotor) < 0.0
+    assert room_clearance(room, Vec3 { x: 5.0, y: 5.0, z: 0.5 }, 0.35, .AerialQuadrotor) > 0.1
+}
+
+test "lidar detects unknown obstacle" {
+    let sc = scenario_unknown_obstacle_replan()
+    let scan = scan_lidar(sc.room, Pose { x: 6.5, y: 8.0, z: 0.0, yaw: 0.0, pitch: 0.0, roll: 0.0 }, sc.agents[0u64])
+    assert scan.rays[0u64].hit
+    assert scan.rays[0u64].hit_obstacle
+    assert scan.rays[0u64].obstacle_top_z >= 2.0
+}
+
+test "scenario json roundtrip" {
+    let sc = scenario_ground_narrow_passage()
+    let json_str = std.json.encode(sc)
+    let decoded = std.json.decode<Scenario>(json_str)?
+    assert decoded.id == sc.id
+    assert decoded.room.obstacles.len() == sc.room.obstacles.len()
+    assert decoded.agents.len() == 1u64
+}
+
+test "ground and drone speed bounds property" {
+    verify.property(seed: 101u64, trials: 120u64) { mut t =>
+        let cmd_v = (t.uint_span(0u64, 1000u64).to_f64() / 100.0) - 2.0
+        let cmd_w = (t.uint_span(0u64, 1000u64).to_f64() / 100.0) - 5.0
+        let cfg = AgentConfig { max_linear_speed: 2.0, max_angular_speed: 2.5, max_vertical_speed: 1.5, max_accel: 4.0 }
+        let sim_cfg = SimConfig { dt: 0.05 }
+        let res_g = step_ground(Pose {}, Velocity {}, GroundCommand { v: cmd_v, omega: cmd_w }, cfg, sim_cfg)
+        let g_ok = Velocity.speed_2d(res_g.vel) <= cfg.max_linear_speed + 1e-9
+            && abs_f64(res_g.vel.omega_z) <= cfg.max_angular_speed + 1e-9
+
+        let res_d = step_drone(
+            Pose { x: 5.0, y: 5.0, z: 2.0 },
+            Velocity {},
+            DroneCommand { vx: cmd_v, vy: cmd_w, vz: cmd_w, yaw_rate: cmd_w },
+            cfg,
+            sim_cfg,
+            6.0,
+        )
+        let d_h = std.f64.sqrt(res_d.vel.vx * res_d.vel.vx + res_d.vel.vy * res_d.vel.vy)
+        let d_ok = d_h <= cfg.max_linear_speed + 1e-9
+            && abs_f64(res_d.vel.vz) <= cfg.max_vertical_speed + 1e-9
+            && res_d.pose.z >= cfg.radius - 1e-9
+            && res_d.pose.z <= 6.0 - cfg.radius + 1e-9
+        g_ok && d_ok
+    }
+}
