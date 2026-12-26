@@ -108,6 +108,7 @@ pub fn draw_viewport_3d(
     replay_frame: Option<u64>,
     selected_obs: Option<u64>,
 ) {
+    c.set_clip(bounds)
     let bg_a = ui.canvas.Pt.new(0.0, 0.0)
     let bg_b = ui.canvas.Pt.new(bounds.w, bounds.h)
     c.tri_solid(bg_a, ui.canvas.Pt.new(bounds.w, 0.0), bg_b, COL_BG_CANVAS, 0u32)
@@ -283,4 +284,5 @@ pub fn draw_viewport_3d(
             c.ring(sp, 7.0, 0.0, std.f32.TAU, 1.0, ui.canvas.StrokeStyle { width: 2.4, ink: color })
         }
     }
+    c.clear_clip()
 }

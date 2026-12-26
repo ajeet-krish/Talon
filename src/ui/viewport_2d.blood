@@ -143,6 +143,7 @@ pub fn draw_viewport_2d(
     show_lidar: bool,
     show_inflation: bool,
 ) {
+    c.set_clip(bounds)
     fill_rect_2d(mut c, ui.canvas.Pt.new(0.0, 0.0), ui.canvas.Pt.new(bounds.w, bounds.h), COL_BG_CANVAS)
 
     let room = world.room
@@ -375,4 +376,5 @@ pub fn draw_viewport_2d(
             },
         }
     }
+    c.clear_clip()
 }
