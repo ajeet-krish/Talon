@@ -80,7 +80,7 @@ fn draw_box_3d(mut c: ui.canvas.Ctx, vp: math.Mat4, bounds: ui.Rect, obs: Obstac
 }
 
 fn draw_cylinder_3d(mut c: ui.canvas.Ctx, vp: math.Mat4, bounds: ui.Rect, obs: Obstacle, r: f64, fill: ui.Color, edge: ui.Color) {
-    let segs = 12u64
+    let segs = 8u64
     let z0 = obs.z_base
     let z1 = obs.z_base + obs.height
     let st = ui.canvas.StrokeStyle { width: 1.2, ink: edge }
@@ -177,7 +177,7 @@ pub fn draw_viewport_3d(
             .KeepOutSphere { radius } => {
                 let cz = obs.z_base + obs.height * 0.5
                 let sphere_st = ui.canvas.StrokeStyle { width: 1.4, ink: if is_sel { COL_CYAN } else { COL_ROSE } }
-                let segs = 16u64
+                let segs = 10u64
                 for k in 0..segs {
                     let a0 = (k.to_f64() / segs.to_f64()) * std.f64.TAU
                     let a1 = ((k + 1u64).to_f64() / segs.to_f64()) * std.f64.TAU
@@ -233,9 +233,29 @@ pub fn draw_viewport_3d(
         } else {
             ag.actual_path.len()
         }
-        let trail_st = ui.canvas.StrokeStyle { width: 2.2, ink: COL_EMERALD }
-        for k in 1..trail_end {
-            line_3d(mut c, vp, bounds, ag.actual_path[k - 1u64], ag.actual_path[k], trail_st)
+        if trail_end > 1u64 {
+            let stride = if trail_end > 48u64 { trail_end / 48u64 } else { 1u64 }
+            let trail_st = ui.canvas.StrokeStyle { width: 2.2, ink: COL_EMERALD }
+            let prev_pt = ag.actual_path[0u64]
+            let k = stride
+            while k < trail_end {
+                let cur_pt = ag.actual_path[k]
+                line_3d(mut c, vp, bounds, prev_pt, cur_pt, trail_st)
+                prev_pt = cur_pt
+                k = k + stride
+            }
+            let last_pt = ag.actual_path[trail_end - 1u64]
+            line_3d(mut c, vp, bounds, prev_pt, last_pt, trail_st)
+        }
+
+        // Waypoints in 3D with floor plumb lines
+        for wp in ag.cfg.waypoints {
+            if wp.z > 0.05 {
+                line_3d(mut c, vp, bounds, Vec3.new(wp.x, wp.y, 0.0), wp, ui.canvas.StrokeStyle { width: 1.0, ink: ui.Color { r: 0.96, g: 0.68, b: 0.16, a: 0.45 } })
+            }
+            if project_3d(vp, bounds, wp) is .Some((wsp, _)) {
+                c.ring(wsp, 4.5, 0.0, std.f32.TAU, 1.0, ui.canvas.StrokeStyle { width: 1.8, ink: COL_AMBER })
+            }
         }
 
         let pose = if world.frames.len() > 0u64 && ai < world.frames[frame_idx].agents.len() {

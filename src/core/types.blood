@@ -226,6 +226,7 @@ pub struct AgentConfig {
     pub name: str = "agent_1"
     pub kind: AgentKind = .GroundDiffDrive
     pub start: Pose = Pose {}
+    pub waypoints: Vec<Vec3> = []
     pub goal: Pose = Pose { x: 16.0, y: 12.0 }
     pub radius: f64 = 0.35
     pub height: f64 = 0.4

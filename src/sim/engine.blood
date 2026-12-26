@@ -101,7 +101,7 @@ pub fn SimWorld.new(sc: Scenario) -> SimWorld {
         let grid = PerceivedGrid.from_room_known(sc.room, sc.sim.grid_resolution)
         let start_pos = Pose.pos(ac.start)
         let goal_pos = Pose.pos(ac.goal)
-        let path = plan_global_path(grid, start_pos, goal_pos, ac, sc.sim)
+        let path = plan_mission_path(grid, start_pos, ac.waypoints, goal_pos, ac, sc.sim)
         let init_clear = room_clearance(sc.room, start_pos, ac.radius, ac.kind)
         let status = if path.len() > 0u64 { PlannerStatus.Following } else { PlannerStatus.FailedBlocked }
         agents.push(AgentRuntime {
@@ -211,9 +211,10 @@ pub fn SimWorld.step(mut w: SimWorld) {
             || (map_changed && !is_path_valid(w.agents[i].grid, w.agents[i].global_path, w.agents[i].pose, w.agents[i].cfg))
         if need_replan {
             w.agents[i].status = PlannerStatus.Replanning
-            let new_path = plan_global_path(
+            let new_path = plan_mission_path(
                 w.agents[i].grid,
                 Pose.pos(w.agents[i].pose),
+                w.agents[i].cfg.waypoints,
                 Pose.pos(w.agents[i].cfg.goal),
                 w.agents[i].cfg,
                 w.sim_cfg,

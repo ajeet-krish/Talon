@@ -1,6 +1,6 @@
 namespace talon
 
-test "workbench state scenario switch and obstacle edit" {
+test "workbench state scenario switch, direct map edit, and waypoints" {
     let s = AppState.new()
     assert s.scenario.id == "ground_empty_room"
     assert s.scenario.room.obstacles.len() == 0u64
@@ -10,32 +10,53 @@ test "workbench state scenario switch and obstacle edit" {
     assert s.scenario.id == "drone_overflight"
     assert s.scenario.room.obstacles.len() == 3u64
 
-    // Add a Box obstacle via 2D drag tool
+    // Add a Box obstacle at exact 2D local click coordinates
     update_app_state(mut s, Msg.SetTool { tool: .AddBox })
-    update_app_state(mut s, Msg.Drag2D { kind: .Start, x: 200.0, y: 200.0, dx: 0.0, dy: 0.0, w: 600.0, h: 400.0 })
+    update_app_state(mut s, Msg.Drag2D { kind: .Start, lx: 200.0, ly: 200.0, w: 600.0, h: 400.0 })
+    update_app_state(mut s, Msg.Drag2D { kind: .End, lx: 200.0, ly: 200.0, w: 600.0, h: 400.0 })
     assert s.scenario.room.obstacles.len() == 4u64
+    let added_x = s.scenario.room.obstacles[3u64].x
+
+    // Drag the selected obstacle to a new position
+    update_app_state(mut s, Msg.Drag2D { kind: .Start, lx: 200.0, ly: 200.0, w: 600.0, h: 400.0 })
+    update_app_state(mut s, Msg.Drag2D { kind: .Move, lx: 260.0, ly: 200.0, w: 600.0, h: 400.0 })
+    update_app_state(mut s, Msg.Drag2D { kind: .End, lx: 260.0, ly: 200.0, w: 600.0, h: 400.0 })
+    assert s.scenario.room.obstacles[3u64].x > added_x
+
+    // Add a waypoint on the map and then clear it
+    update_app_state(mut s, Msg.SetTool { tool: .AddWaypoint })
+    update_app_state(mut s, Msg.Drag2D { kind: .Start, lx: 300.0, ly: 180.0, w: 600.0, h: 400.0 })
+    assert s.scenario.agents[0u64].waypoints.len() == 1u64
+    update_app_state(mut s, Msg.ClearWaypoints)
+    assert s.scenario.agents[0u64].waypoints.len() == 0u64
 
     // Delete selected obstacle
     update_app_state(mut s, Msg.DeleteSelectedObstacle)
     assert s.scenario.room.obstacles.len() == 3u64
 }
 
-test "workbench run, replay scrub, ab compare, and 3d orbit" {
+test "workbench run, replay scrub, ab compare, and non-cumulative 3d orbit" {
     let s = AppState.new()
     update_app_state(mut s, Msg.RunToEnd)
     assert s.world.finished
     assert s.world.frames.len() > 10u64
 
     // Scrub replay timeline
-    update_app_state(mut s, Msg.ScrubReplay { x: 300.0, w: 600.0 })
+    update_app_state(mut s, Msg.ScrubReplay { lx: 300.0, w: 600.0 })
     assert s.replay_frame is .Some(_)
 
     // Toggle A/B compare
     update_app_state(mut s, Msg.ToggleAbCompare)
     assert s.world_b is .Some(_)
 
-    // Orbit 3D camera
-    let old_yaw = s.camera.yaw
-    update_app_state(mut s, Msg.Drag3D { dx: 25.0, dy: 10.0 })
-    assert s.camera.yaw != old_yaw
+    // Non-cumulative 3D orbit: repeated Move with same dx=40.0 must hold steady yaw
+    let start_yaw = s.camera.yaw
+    update_app_state(mut s, Msg.Drag3D { kind: .Start, dx: 0.0, dy: 0.0 })
+    update_app_state(mut s, Msg.Drag3D { kind: .Move, dx: 40.0, dy: 10.0 })
+    let yaw_once = s.camera.yaw
+    update_app_state(mut s, Msg.Drag3D { kind: .Move, dx: 40.0, dy: 10.0 })
+    let yaw_twice = s.camera.yaw
+    update_app_state(mut s, Msg.Drag3D { kind: .End, dx: 40.0, dy: 10.0 })
+    assert yaw_once != start_yaw
+    assert abs_f64((yaw_once - yaw_twice).to_f64()) < 1e-6
 }

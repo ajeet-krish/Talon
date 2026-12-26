@@ -25,6 +25,35 @@ pub fn plan_global_path(
     }
 }
 
+/// Plans a multi-leg global path from `start` through `waypoints` to `goal`.
+pub fn plan_mission_path(
+    g: PerceivedGrid,
+    start: Vec3,
+    waypoints: Vec<Vec3>,
+    goal: Vec3,
+    cfg: AgentConfig,
+    sim_cfg: SimConfig,
+) -> Vec<Vec3> {
+    if waypoints.len() == 0u64 {
+        return plan_global_path(g, start, goal, cfg, sim_cfg)
+    }
+    let full: Vec<Vec3> = []
+    let cur = start
+    for i in 0..=waypoints.len() {
+        let next_pt = if i < waypoints.len() { waypoints[i] } else { goal }
+        let leg = plan_global_path(g, cur, next_pt, cfg, sim_cfg)
+        if leg.len() == 0u64 {
+            return []
+        }
+        let start_k = if full.len() > 0u64 { 1u64 } else { 0u64 }
+        for k in start_k..leg.len() {
+            full.push(leg[k])
+        }
+        cur = next_pt
+    }
+    full
+}
+
 /// Checks whether the remaining global path is still valid in `PerceivedGrid`.
 pub fn is_path_valid(
     g: PerceivedGrid,

@@ -13,6 +13,7 @@ pub enum EditTool {
     AddBox,
     AddCylinder,
     AddKeepOut,
+    AddWaypoint,
     SetStart,
     SetGoal,
 }
@@ -23,6 +24,16 @@ pub enum InspectorTab {
     VehicleTab,
     PlannerTab,
     PhysicsTab,
+}
+
+@derive(Copy, Eq)
+pub enum DragTarget {
+    None,
+    ObstacleBody { idx: u64 },
+    ObstacleResize { idx: u64 },
+    AgentStart { idx: u64 },
+    AgentGoal { idx: u64 },
+    AgentWaypoint { agent_idx: u64, wp_idx: u64 },
 }
 
 @derive(Copy, Eq)
@@ -39,6 +50,8 @@ pub enum Msg {
     SelectAgent { idx: u64 },
     SelectObstacle { idx: Option<u64> },
     DeleteSelectedObstacle,
+    DeleteSelectedWaypoint,
+    ClearWaypoints,
     ToggleAgentKind,
     SetGlobalPlanner { kind: GlobalPlannerKind },
     ToggleOrca,
@@ -50,9 +63,9 @@ pub enum Msg {
     ToggleDrawer,
     Zoom3D { delta: f32 },
     ResetCamera3D,
-    Drag2D { kind: ui.DragKind, x: f32, y: f32, dx: f32, dy: f32, w: f32, h: f32 },
-    Drag3D { dx: f32, dy: f32 },
-    ScrubReplay { x: f32, w: f32 },
+    Drag2D { kind: ui.DragKind, lx: f32, ly: f32, w: f32, h: f32 },
+    Drag3D { kind: ui.DragKind, dx: f32, dy: f32 },
+    ScrubReplay { lx: f32, w: f32 },
     ResumeLive,
     TuneRoomWidth { delta: f64 },
     TuneRoomDepth { delta: f64 },
@@ -62,6 +75,9 @@ pub enum Msg {
     TuneObsH { delta: f64 },
     TuneObsSize { delta: f64 },
     ToggleObsKnown,
+    TuneWpX { delta: f64 },
+    TuneWpY { delta: f64 },
+    TuneWpZ { delta: f64 },
     TuneMaxSpeed { delta: f64 },
     TuneMaxAngularOrClimb { delta: f64 },
     TuneAgentRadius { delta: f64 },
@@ -87,6 +103,11 @@ pub struct AppState {
     pub inspector_tab: InspectorTab
     pub selected_agent_idx: u64
     pub selected_obstacle_idx: Option<u64>
+    pub selected_waypoint_idx: Option<(u64, u64)>
+    pub drag_target: DragTarget
+    pub drag_start_yaw: f32
+    pub drag_start_pitch: f32
+    pub cursor_world: Option<Vec2>
     pub ab_compare: bool
     pub ab_planner_b: GlobalPlannerKind
     pub show_lidar: bool
@@ -131,6 +152,11 @@ pub fn AppState.new() -> AppState {
         inspector_tab: .ScenarioTab,
         selected_agent_idx: 0u64,
         selected_obstacle_idx: .None,
+        selected_waypoint_idx: .None,
+        drag_target: .None,
+        drag_start_yaw: 0.75,
+        drag_start_pitch: 0.58,
+        cursor_world: .None,
         ab_compare: false,
         ab_planner_b: .AStar,
         show_lidar: true,
@@ -163,6 +189,8 @@ pub fn update_app_state(mut s: AppState, move msg: Msg) {
                 s.scenario = list[idx].clone()
                 s.selected_agent_idx = 0u64
                 s.selected_obstacle_idx = if s.scenario.room.obstacles.len() > 0u64 { .Some(0u64) } else { .None }
+                s.selected_waypoint_idx = .None
+                s.drag_target = .None
                 s.sync_camera_to_room()
                 s.rebuild_world()
             }
@@ -186,9 +214,7 @@ pub fn update_app_state(mut s: AppState, move msg: Msg) {
             s.replay_frame = .None
             s.world.run_to_completion()
         },
-        .ResetSim => {
-            s.rebuild_world()
-        },
+        .ResetSim => s.rebuild_world(),
         .CycleSpeed => {
             s.speed_mult = if s.speed_mult < 0.8 { 1.0 }
                 else if s.speed_mult < 1.5 { 2.0 }
@@ -201,9 +227,15 @@ pub fn update_app_state(mut s: AppState, move msg: Msg) {
         .SelectAgent { idx } => {
             if idx < s.scenario.agents.len() {
                 s.selected_agent_idx = idx
+                s.inspector_tab = .VehicleTab
             }
         },
-        .SelectObstacle { idx } => s.selected_obstacle_idx = idx,
+        .SelectObstacle { idx } => {
+            s.selected_obstacle_idx = idx
+            if idx is .Some(_) {
+                s.inspector_tab = .ScenarioTab
+            }
+        },
         .DeleteSelectedObstacle => {
             if s.selected_obstacle_idx is .Some(si) {
                 if si < s.scenario.room.obstacles.len() {
@@ -217,6 +249,28 @@ pub fn update_app_state(mut s: AppState, move msg: Msg) {
                     s.selected_obstacle_idx = if s.scenario.room.obstacles.len() > 0u64 { .Some(0u64) } else { .None }
                     s.rebuild_world()
                 }
+            }
+        },
+        .DeleteSelectedWaypoint => {
+            if s.selected_waypoint_idx is .Some((ai, wi)) {
+                if ai < s.scenario.agents.len() && wi < s.scenario.agents[ai].waypoints.len() {
+                    let next_wps: Vec<Vec3> = []
+                    for k in 0..s.scenario.agents[ai].waypoints.len() {
+                        if k != wi {
+                            next_wps.push(s.scenario.agents[ai].waypoints[k])
+                        }
+                    }
+                    s.scenario.agents[ai].waypoints = next_wps
+                    s.selected_waypoint_idx = if s.scenario.agents[ai].waypoints.len() > 0u64 { .Some((ai, 0u64)) } else { .None }
+                    s.rebuild_world()
+                }
+            }
+        },
+        .ClearWaypoints => {
+            if s.selected_agent_idx < s.scenario.agents.len() {
+                s.scenario.agents[s.selected_agent_idx].waypoints = []
+                s.selected_waypoint_idx = .None
+                s.rebuild_world()
             }
         },
         .ToggleAgentKind => {
@@ -282,17 +336,37 @@ pub fn update_app_state(mut s: AppState, move msg: Msg) {
             s.camera = Camera3D {}
             s.sync_camera_to_room()
         },
-        .Drag2D { kind, x, y, dx: _, dy: _, w, h } => {
+        .Drag2D { kind, lx, ly, w, h } => {
             let bounds = ui.Rect { x: 0.0, y: 0.0, w, h }
             let tf = Viewport2DTransform.fit(bounds, s.scenario.room)
-            let (wx, wy) = tf.to_world(x, y)
+            let (wx, wy) = tf.to_world(lx, ly)
             let snap_x = std.f64.round(wx * 4.0) * 0.25
             let snap_y = std.f64.round(wy * 4.0) * 0.25
+            s.cursor_world = .Some(Vec2.new(snap_x, snap_y))
             match kind {
                 .Start => {
                     match s.tool {
                         .SelectMove => {
-                            s.selected_obstacle_idx = hit_test_obstacle_2d(s.scenario.room, wx, wy)
+                            if hit_test_resize_handle_2d(s.scenario.room, s.selected_obstacle_idx, wx, wy, 0.75) is .Some(si) {
+                                s.drag_target = .ObstacleResize { idx: si }
+                                s.inspector_tab = .ScenarioTab
+                            } else if hit_test_waypoint_2d(s.scenario.agents, wx, wy, 0.75) is .Some((ai, wi)) {
+                                s.selected_agent_idx = ai
+                                s.selected_waypoint_idx = .Some((ai, wi))
+                                s.drag_target = .AgentWaypoint { agent_idx: ai, wp_idx: wi }
+                                s.inspector_tab = .VehicleTab
+                            } else if hit_test_start_goal_2d(s.scenario.agents, wx, wy, 0.75) is .Some((ai, is_start)) {
+                                s.selected_agent_idx = ai
+                                s.drag_target = if is_start { .AgentStart { idx: ai } } else { .AgentGoal { idx: ai } }
+                                s.inspector_tab = .VehicleTab
+                            } else if hit_test_obstacle_2d(s.scenario.room, wx, wy) is .Some(si) {
+                                s.selected_obstacle_idx = .Some(si)
+                                s.drag_target = .ObstacleBody { idx: si }
+                                s.inspector_tab = .ScenarioTab
+                            } else {
+                                s.selected_obstacle_idx = .None
+                                s.drag_target = .None
+                            }
                         },
                         .AddBox => {
                             let id = s.next_obs_id
@@ -306,9 +380,16 @@ pub fn update_app_state(mut s: AppState, move msg: Msg) {
                                 shape: .Box { width: 1.6, depth: 1.6 },
                                 known_at_start: true,
                             })
-                            s.selected_obstacle_idx = .Some(s.scenario.room.obstacles.len() - 1u64)
+                            let new_idx = s.scenario.room.obstacles.len() - 1u64
+                            s.selected_obstacle_idx = .Some(new_idx)
+                            s.drag_target = .ObstacleBody { idx: new_idx }
+                            s.inspector_tab = .ScenarioTab
                             s.tool = .SelectMove
-                            s.rebuild_world()
+                            if s.playing {
+                                s.world.room.obstacles.push(s.scenario.room.obstacles[new_idx])
+                            } else {
+                                s.rebuild_world()
+                            }
                         },
                         .AddCylinder => {
                             let id = s.next_obs_id
@@ -322,9 +403,16 @@ pub fn update_app_state(mut s: AppState, move msg: Msg) {
                                 shape: .Cylinder { radius: 0.8 },
                                 known_at_start: true,
                             })
-                            s.selected_obstacle_idx = .Some(s.scenario.room.obstacles.len() - 1u64)
+                            let new_idx = s.scenario.room.obstacles.len() - 1u64
+                            s.selected_obstacle_idx = .Some(new_idx)
+                            s.drag_target = .ObstacleBody { idx: new_idx }
+                            s.inspector_tab = .ScenarioTab
                             s.tool = .SelectMove
-                            s.rebuild_world()
+                            if s.playing {
+                                s.world.room.obstacles.push(s.scenario.room.obstacles[new_idx])
+                            } else {
+                                s.rebuild_world()
+                            }
                         },
                         .AddKeepOut => {
                             let id = s.next_obs_id
@@ -338,9 +426,30 @@ pub fn update_app_state(mut s: AppState, move msg: Msg) {
                                 shape: .KeepOutSphere { radius: 1.1 },
                                 known_at_start: true,
                             })
-                            s.selected_obstacle_idx = .Some(s.scenario.room.obstacles.len() - 1u64)
+                            let new_idx = s.scenario.room.obstacles.len() - 1u64
+                            s.selected_obstacle_idx = .Some(new_idx)
+                            s.drag_target = .ObstacleBody { idx: new_idx }
+                            s.inspector_tab = .ScenarioTab
                             s.tool = .SelectMove
-                            s.rebuild_world()
+                            if s.playing {
+                                s.world.room.obstacles.push(s.scenario.room.obstacles[new_idx])
+                            } else {
+                                s.rebuild_world()
+                            }
+                        },
+                        .AddWaypoint => {
+                            if s.selected_agent_idx < s.scenario.agents.len() {
+                                let ai = s.selected_agent_idx
+                                let wz = match s.scenario.agents[ai].kind {
+                                    .GroundDiffDrive => 0.0,
+                                    .AerialQuadrotor => s.scenario.agents[ai].goal.z,
+                                }
+                                s.scenario.agents[ai].waypoints.push(Vec3.new(snap_x, snap_y, wz))
+                                let wi = s.scenario.agents[ai].waypoints.len() - 1u64
+                                s.selected_waypoint_idx = .Some((ai, wi))
+                                s.inspector_tab = .VehicleTab
+                                s.rebuild_world()
+                            }
                         },
                         .SetStart => {
                             if s.selected_agent_idx < s.scenario.agents.len() {
@@ -359,33 +468,106 @@ pub fn update_app_state(mut s: AppState, move msg: Msg) {
                     }
                 },
                 .Move => {
-                    if s.tool is .SelectMove {
-                        if s.selected_obstacle_idx is .Some(si) {
-                            if si < s.scenario.room.obstacles.len() {
-                                s.scenario.room.obstacles[si].x = snap_x
-                                s.scenario.room.obstacles[si].y = snap_y
-                                s.world.room.obstacles[si].x = snap_x
-                                s.world.room.obstacles[si].y = snap_y
+                    match s.drag_target {
+                        .ObstacleBody { idx } => {
+                            if idx < s.scenario.room.obstacles.len() {
+                                s.scenario.room.obstacles[idx].x = snap_x
+                                s.scenario.room.obstacles[idx].y = snap_y
+                                if idx < s.world.room.obstacles.len() {
+                                    s.world.room.obstacles[idx].x = snap_x
+                                    s.world.room.obstacles[idx].y = snap_y
+                                }
                             }
-                        }
+                        },
+                        .ObstacleResize { idx } => {
+                            if idx < s.scenario.room.obstacles.len() {
+                                let obs = s.scenario.room.obstacles[idx]
+                                let next_shape = match obs.shape {
+                                    .Box { .. } => {
+                                        let nw = std.f64.clamp(abs_f64(wx - obs.x) * 2.0, 0.5, 14.0)
+                                        let nd = std.f64.clamp(abs_f64(wy - obs.y) * 2.0, 0.5, 14.0)
+                                        ObstacleShape.Box { width: std.f64.round(nw * 4.0) * 0.25, depth: std.f64.round(nd * 4.0) * 0.25 }
+                                    },
+                                    .Cylinder { .. } => {
+                                        let nr = std.f64.clamp(Vec2.dist(Vec2.new(obs.x, obs.y), Vec2.new(wx, wy)), 0.3, 6.0)
+                                        ObstacleShape.Cylinder { radius: std.f64.round(nr * 4.0) * 0.25 }
+                                    },
+                                    .KeepOutSphere { .. } => {
+                                        let nr = std.f64.clamp(Vec2.dist(Vec2.new(obs.x, obs.y), Vec2.new(wx, wy)), 0.3, 6.0)
+                                        ObstacleShape.KeepOutSphere { radius: std.f64.round(nr * 4.0) * 0.25 }
+                                    },
+                                }
+                                s.scenario.room.obstacles[idx].shape = next_shape
+                                if idx < s.world.room.obstacles.len() {
+                                    s.world.room.obstacles[idx].shape = next_shape
+                                }
+                            }
+                        },
+                        .AgentStart { idx } => {
+                            if idx < s.scenario.agents.len() {
+                                s.scenario.agents[idx].start.x = snap_x
+                                s.scenario.agents[idx].start.y = snap_y
+                                if idx < s.world.agents.len() {
+                                    s.world.agents[idx].cfg.start.x = snap_x
+                                    s.world.agents[idx].cfg.start.y = snap_y
+                                    s.world.agents[idx].pose.x = snap_x
+                                    s.world.agents[idx].pose.y = snap_y
+                                }
+                            }
+                        },
+                        .AgentGoal { idx } => {
+                            if idx < s.scenario.agents.len() {
+                                s.scenario.agents[idx].goal.x = snap_x
+                                s.scenario.agents[idx].goal.y = snap_y
+                                if idx < s.world.agents.len() {
+                                    s.world.agents[idx].cfg.goal.x = snap_x
+                                    s.world.agents[idx].cfg.goal.y = snap_y
+                                }
+                            }
+                        },
+                        .AgentWaypoint { agent_idx, wp_idx } => {
+                            if agent_idx < s.scenario.agents.len() && wp_idx < s.scenario.agents[agent_idx].waypoints.len() {
+                                s.scenario.agents[agent_idx].waypoints[wp_idx].x = snap_x
+                                s.scenario.agents[agent_idx].waypoints[wp_idx].y = snap_y
+                                if agent_idx < s.world.agents.len() && wp_idx < s.world.agents[agent_idx].cfg.waypoints.len() {
+                                    s.world.agents[agent_idx].cfg.waypoints[wp_idx].x = snap_x
+                                    s.world.agents[agent_idx].cfg.waypoints[wp_idx].y = snap_y
+                                }
+                            }
+                        },
+                        .None => {},
                     }
                 },
                 .End => {
-                    if s.tool is .SelectMove && s.selected_obstacle_idx is .Some(_) {
-                        s.rebuild_world()
+                    if !(s.drag_target is .None) {
+                        s.drag_target = .None
+                        if !s.playing {
+                            s.rebuild_world()
+                        }
                     }
                 },
+                .Cancel => s.drag_target = .None,
+            }
+        },
+        .Drag3D { kind, dx, dy } => {
+            match kind {
+                .Start => {
+                    s.drag_start_yaw = s.camera.yaw
+                    s.drag_start_pitch = s.camera.pitch
+                },
+                .Move => {
+                    // DragEvent.dx/dy are cumulative from drag start, never per-frame deltas
+                    s.camera.yaw = s.drag_start_yaw - dx * 0.0055
+                    s.camera.pitch = std.f32.clamp(s.drag_start_pitch + dy * 0.0045, 0.12, 1.45)
+                },
+                .End => {},
                 .Cancel => {},
             }
         },
-        .Drag3D { dx, dy } => {
-            s.camera.yaw = s.camera.yaw - dx * 0.01
-            s.camera.pitch = std.f32.clamp(s.camera.pitch + dy * 0.01, 0.12, 1.45)
-        },
-        .ScrubReplay { x, w } => {
+        .ScrubReplay { lx, w } => {
             s.playing = false
             if s.world.frames.len() > 0u64 {
-                let frac = std.f32.clamp(x / std.f32.max(w, 1.0), 0.0, 1.0)
+                let frac = std.f32.clamp(lx / std.f32.max(w, 1.0), 0.0, 1.0)
                 let idx = (frac * (s.world.frames.len() - 1u64).to_f32()).to_u64()
                 s.replay_frame = .Some(std.num.min(idx, s.world.frames.len() - 1u64))
             }
@@ -449,6 +631,30 @@ pub fn update_app_state(mut s: AppState, move msg: Msg) {
             if s.selected_obstacle_idx is .Some(si) {
                 if si < s.scenario.room.obstacles.len() {
                     s.scenario.room.obstacles[si].known_at_start = !s.scenario.room.obstacles[si].known_at_start
+                    s.rebuild_world()
+                }
+            }
+        },
+        .TuneWpX { delta } => {
+            if s.selected_waypoint_idx is .Some((ai, wi)) {
+                if ai < s.scenario.agents.len() && wi < s.scenario.agents[ai].waypoints.len() {
+                    s.scenario.agents[ai].waypoints[wi].x = std.f64.clamp(s.scenario.agents[ai].waypoints[wi].x + delta, 0.5, s.scenario.room.width - 0.5)
+                    s.rebuild_world()
+                }
+            }
+        },
+        .TuneWpY { delta } => {
+            if s.selected_waypoint_idx is .Some((ai, wi)) {
+                if ai < s.scenario.agents.len() && wi < s.scenario.agents[ai].waypoints.len() {
+                    s.scenario.agents[ai].waypoints[wi].y = std.f64.clamp(s.scenario.agents[ai].waypoints[wi].y + delta, 0.5, s.scenario.room.depth - 0.5)
+                    s.rebuild_world()
+                }
+            }
+        },
+        .TuneWpZ { delta } => {
+            if s.selected_waypoint_idx is .Some((ai, wi)) {
+                if ai < s.scenario.agents.len() && wi < s.scenario.agents[ai].waypoints.len() {
+                    s.scenario.agents[ai].waypoints[wi].z = std.f64.clamp(s.scenario.agents[ai].waypoints[wi].z + delta, 0.4, s.scenario.room.ceiling - 0.5)
                     s.rebuild_world()
                 }
             }
@@ -563,20 +769,111 @@ fn fmt1(x: f64) -> str {
     "${neg}${whole}.${frac}"
 }
 
+fn draw_strip_chart(
+    mut c: ui.canvas.Ctx,
+    w: f32,
+    h: f32,
+    world: SimWorld,
+    agent_idx: u64,
+    replay_frame: Option<u64>,
+    is_speed: bool,
+) {
+    let a = ui.canvas.Pt.new(0.0, 0.0)
+    let b = ui.canvas.Pt.new(w, h)
+    c.tri_solid(a, ui.canvas.Pt.new(w, 0.0), b, COL_BG_CANVAS, 0u32)
+    c.tri_solid(a, b, ui.canvas.Pt.new(0.0, h), COL_BG_CANVAS, 0u32)
+    c.line(ui.canvas.Pt.new(0.0, h * 0.5), ui.canvas.Pt.new(w, h * 0.5), ui.canvas.StrokeStyle { width: 1.0, ink: COL_GRID })
+
+    let n = world.frames.len()
+    if n < 2u64 || agent_idx >= world.agents.len() {
+        return
+    }
+    let stride = if n > 72u64 { n / 72u64 } else { 1u64 }
+    let max_val = if is_speed {
+        std.f64.max(world.agents[agent_idx].cfg.max_linear_speed, 1.0)
+    } else {
+        std.f64.max(world.room.ceiling, 2.0)
+    }
+    let ink = if is_speed { COL_CYAN } else { COL_EMERALD }
+    let st = ui.canvas.StrokeStyle { width: 1.6, ink }
+
+    let prev_x = 0.0
+    let prev_v = if is_speed {
+        Velocity.speed_3d(world.frames[0u64].agents[agent_idx].vel)
+    } else {
+        std.f64.max(world.frames[0u64].agents[agent_idx].min_clearance, 0.0)
+    }
+    let prev_y = h - 4.0 - std.f32.clamp((prev_v / max_val).to_f32(), 0.0, 1.0) * (h - 8.0)
+
+    let k = stride
+    while k < n {
+        let val = if is_speed {
+            Velocity.speed_3d(world.frames[k].agents[agent_idx].vel)
+        } else {
+            std.f64.max(world.frames[k].agents[agent_idx].min_clearance, 0.0)
+        }
+        let x = (k.to_f32() / (n - 1u64).to_f32()) * w
+        let y = h - 4.0 - std.f32.clamp((val / max_val).to_f32(), 0.0, 1.0) * (h - 8.0)
+        c.line(ui.canvas.Pt.new(prev_x, prev_y), ui.canvas.Pt.new(x, y), st)
+        prev_x = x
+        prev_y = y
+        k = k + stride
+    }
+
+    // Playhead cursor synced with replay_frame
+    let cur_f = match replay_frame {
+        .Some(rf) => std.num.min(rf, n - 1u64),
+        .None => n - 1u64,
+    }
+    let px = (cur_f.to_f32() / (n - 1u64).to_f32()) * w
+    c.line(ui.canvas.Pt.new(px, 0.0), ui.canvas.Pt.new(px, h), ui.canvas.StrokeStyle { width: 1.5, ink: COL_AMBER })
+}
+
 fn draw_workbench(s: AppState, mut v: ui.View<Msg>) {
+    let win_w = std.f32.max(v.width(), 960.0)
+    let win_h = std.f32.max(v.height(), 640.0)
+    let center_w = std.f32.max(win_w - 170.0 - 274.0 - 36.0, 320.0)
+    let drawer_h = if s.drawer_open { 132.0 } else { 42.0 }
+    let center_h = std.f32.max(win_h - 34.0 - 48.0 - drawer_h - 40.0, 260.0)
+
     let root_st = v.style(ui.Style { bg: .Some(COL_BG_ROOT) })
-    let p_st = panel_style(mut v, 8.0)
+    let titlebar_st = v.style(ui.Style {
+        bg: .Some(COL_BG_PANEL),
+        border: .Some(COL_BORDER),
+        border_w: 1.0,
+    })
+    let p_st = panel_style(mut v, 7.0)
     let c_st = card_style(mut v, 6.0)
-    let title_st = label_style(mut v, COL_CYAN, 13.0, true)
+    let title_st = label_style(mut v, COL_CYAN, 12.5, true)
     let h_st = label_style(mut v, COL_TEXT_PRIMARY, 11.5, false)
     let m_st = label_style(mut v, COL_TEXT_MUTED, 11.0, false)
     let mono_st = label_style(mut v, COL_TEXT_PRIMARY, 11.0, true)
 
-    v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: root_st, pad: ui.Insets { left: 8.0, top: 8.0, right: 8.0, bottom: 8.0, specified: true } }) { mut v =>
+    v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 5.0, style: root_st }) { mut v =>
+        // 0. SYSTEM WINDOW BAR (leaves 78pt on left for macOS close/minimize/zoom traffic lights)
+        v.row(
+            "sysbar",
+            ui.Box {
+                w: .Fill,
+                h: .Fixed(30.0),
+                gap: 12.0,
+                align: .Center,
+                justify: .SpaceBetween,
+                style: titlebar_st,
+                pad: ui.Insets { left: 78.0, top: 4.0, right: 12.0, bottom: 4.0, specified: true },
+            },
+        ) { mut v =>
+            v.label_styled("TALON // ${s.scenario.title}", title_st)
+            let cur_txt = match s.cursor_world {
+                .Some(cw) => "Cursor (${fmt1(cw.x)}m, ${fmt1(cw.y)}m)",
+                .None => "Click or drag objects directly on 2D map",
+            }
+            v.label_styled(cur_txt, m_st)
+        }
+
         // 1. TOP TOOLBAR
         v.row("topbar", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, justify: .SpaceBetween, style: p_st }) { mut v =>
-            v.row("tb_left", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                v.label_styled("TALON // BLOOD", title_st)
+            v.row("tb_left", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
                 let sc_names: [str; 6] = ["Empty", "Narrow", "Overflight", "KeepOut", "Replan", "Multi"]
                 for i in 0..6u64 {
                     let st = btn_style(mut v, s.scenario_idx == i)
@@ -612,12 +909,13 @@ fn draw_workbench(s: AppState, mut v: ui.View<Msg>) {
         // 2. MAIN WORKBENCH ROW (LEFT PALETTE + CENTER VIEWPORT + RIGHT INSPECTOR)
         v.row("main_row", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
             // LEFT PALETTE
-            v.col("palette", ui.Box { w: .Fixed(164.0), h: .Fill, gap: 6.0, style: p_st }) { mut v =>
+            v.col("palette", ui.Box { w: .Fixed(170.0), h: .Fill, gap: 5.0, style: p_st }) { mut v =>
                 v.label_styled("EDIT TOOLS", h_st)
-                v.button_styled("t_sel", "Select / Move", btn_style(mut v, s.tool is .SelectMove), Msg.SetTool { tool: .SelectMove })
+                v.button_styled("t_sel", "Select / Drag", btn_style(mut v, s.tool is .SelectMove), Msg.SetTool { tool: .SelectMove })
                 v.button_styled("t_box", "+ Box", btn_style(mut v, s.tool is .AddBox), Msg.SetTool { tool: .AddBox })
                 v.button_styled("t_cyl", "+ Cylinder", btn_style(mut v, s.tool is .AddCylinder), Msg.SetTool { tool: .AddCylinder })
                 v.button_styled("t_sph", "+ KeepOut", btn_style(mut v, s.tool is .AddKeepOut), Msg.SetTool { tool: .AddKeepOut })
+                v.button_styled("t_wp", "+ Waypoint", btn_style(mut v, s.tool is .AddWaypoint), Msg.SetTool { tool: .AddWaypoint })
                 v.button_styled("t_st", "Set Start", btn_style(mut v, s.tool is .SetStart), Msg.SetTool { tool: .SetStart })
                 v.button_styled("t_gl", "Set Goal", btn_style(mut v, s.tool is .SetGoal), Msg.SetTool { tool: .SetGoal })
 
@@ -643,28 +941,39 @@ fn draw_workbench(s: AppState, mut v: ui.View<Msg>) {
                 }
             }
 
-            // CENTER VIEWPORT
+            // CENTER VIEWPORT (responsive sizing)
             v.col("center", ui.Box { w: .Fill, h: .Fill, gap: 4.0, style: c_st }) { mut v =>
                 match s.view_mode {
                     .View2D => {
-                        v.canvas("vp2d", ui.Size { w: 720.0, h: 520.0 }) { mut c, _t =>
+                        let cw = center_w
+                        let ch = center_h
+                        v.canvas("vp2d", ui.Size { w: cw, h: ch }) { mut c, _t =>
                             draw_viewport_2d(
                                 mut c,
-                                ui.Rect { x: 0.0, y: 0.0, w: 720.0, h: 520.0 },
+                                ui.Rect { x: 0.0, y: 0.0, w: cw, h: ch },
                                 s.scenario,
                                 s.world,
                                 s.world_b,
                                 s.replay_frame,
                                 s.selected_obstacle_idx,
+                                s.selected_waypoint_idx,
                                 s.show_lidar,
                                 s.show_inflation,
                             )
                         }
                         v.on_drag { ev =>
-                            .Some(Msg.Drag2D { kind: ev.kind, x: ev.x, y: ev.y, dx: ev.dx, dy: ev.dy, w: ev.rect.w, h: ev.rect.h })
+                            .Some(Msg.Drag2D {
+                                kind: ev.kind,
+                                lx: ev.x - ev.rect.x,
+                                ly: ev.y - ev.rect.y,
+                                w: ev.rect.w,
+                                h: ev.rect.h,
+                            })
                         }
                     },
                     .View3D => {
+                        let cw = center_w
+                        let ch = std.f32.max(center_h - 28.0, 220.0)
                         v.row("vp3d_bar", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center, justify: .SpaceBetween }) { mut v =>
                             v.label_styled("3D PERSPECTIVE (drag to orbit)", m_st)
                             v.row("vp3d_z", ui.Box { w: .Hug, h: .Hug, gap: 4.0 }) { mut v =>
@@ -673,10 +982,10 @@ fn draw_workbench(s: AppState, mut v: ui.View<Msg>) {
                                 v.button_styled("z_rst", "Cam Reset", btn_style(mut v, false), Msg.ResetCamera3D)
                             }
                         }
-                        v.canvas("vp3d", ui.Size { w: 720.0, h: 490.0 }) { mut c, _t =>
+                        v.canvas("vp3d", ui.Size { w: cw, h: ch }) { mut c, _t =>
                             draw_viewport_3d(
                                 mut c,
-                                ui.Rect { x: 0.0, y: 0.0, w: 720.0, h: 490.0 },
+                                ui.Rect { x: 0.0, y: 0.0, w: cw, h: ch },
                                 s.camera,
                                 s.world,
                                 s.world_b,
@@ -684,27 +993,36 @@ fn draw_workbench(s: AppState, mut v: ui.View<Msg>) {
                                 s.selected_obstacle_idx,
                             )
                         }
-                        v.on_drag { ev => .Some(Msg.Drag3D { dx: ev.dx, dy: ev.dy }) }
+                        v.on_drag { ev => .Some(Msg.Drag3D { kind: ev.kind, dx: ev.dx, dy: ev.dy }) }
                     },
                     .Split => {
+                        let half_w = std.f32.max((center_w - 8.0) * 0.5, 160.0)
+                        let ch = std.f32.max(center_h - 26.0, 220.0)
                         v.row("split_row", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
                             v.col("sp_left", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
-                                v.label_styled("2D TOP-DOWN (ENU)", m_st)
-                                v.canvas("vp2d_sp", ui.Size { w: 460.0, h: 480.0 }) { mut c, _t =>
+                                v.label_styled("2D TOP-DOWN (click & drag)", m_st)
+                                v.canvas("vp2d_sp", ui.Size { w: half_w, h: ch }) { mut c, _t =>
                                     draw_viewport_2d(
                                         mut c,
-                                        ui.Rect { x: 0.0, y: 0.0, w: 460.0, h: 480.0 },
+                                        ui.Rect { x: 0.0, y: 0.0, w: half_w, h: ch },
                                         s.scenario,
                                         s.world,
                                         s.world_b,
                                         s.replay_frame,
                                         s.selected_obstacle_idx,
+                                        s.selected_waypoint_idx,
                                         s.show_lidar,
                                         s.show_inflation,
                                     )
                                 }
                                 v.on_drag { ev =>
-                                    .Some(Msg.Drag2D { kind: ev.kind, x: ev.x, y: ev.y, dx: ev.dx, dy: ev.dy, w: ev.rect.w, h: ev.rect.h })
+                                    .Some(Msg.Drag2D {
+                                        kind: ev.kind,
+                                        lx: ev.x - ev.rect.x,
+                                        ly: ev.y - ev.rect.y,
+                                        w: ev.rect.w,
+                                        h: ev.rect.h,
+                                    })
                                 }
                             }
                             v.col("sp_right", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
@@ -713,12 +1031,13 @@ fn draw_workbench(s: AppState, mut v: ui.View<Msg>) {
                                     v.row("sp3d_z", ui.Box { w: .Hug, h: .Hug, gap: 3.0 }) { mut v =>
                                         v.button_styled("sz_in", "+", btn_style(mut v, false), Msg.Zoom3D { delta: -3.0 })
                                         v.button_styled("sz_out", "-", btn_style(mut v, false), Msg.Zoom3D { delta: 3.0 })
+                                        v.button_styled("sz_rst", "Rst", btn_style(mut v, false), Msg.ResetCamera3D)
                                     }
                                 }
-                                v.canvas("vp3d_sp", ui.Size { w: 460.0, h: 480.0 }) { mut c, _t =>
+                                v.canvas("vp3d_sp", ui.Size { w: half_w, h: ch }) { mut c, _t =>
                                     draw_viewport_3d(
                                         mut c,
-                                        ui.Rect { x: 0.0, y: 0.0, w: 460.0, h: 480.0 },
+                                        ui.Rect { x: 0.0, y: 0.0, w: half_w, h: ch },
                                         s.camera,
                                         s.world,
                                         s.world_b,
@@ -726,7 +1045,7 @@ fn draw_workbench(s: AppState, mut v: ui.View<Msg>) {
                                         s.selected_obstacle_idx,
                                     )
                                 }
-                                v.on_drag { ev => .Some(Msg.Drag3D { dx: ev.dx, dy: ev.dy }) }
+                                v.on_drag { ev => .Some(Msg.Drag3D { kind: ev.kind, dx: ev.dx, dy: ev.dy }) }
                             }
                         }
                     },
@@ -734,7 +1053,7 @@ fn draw_workbench(s: AppState, mut v: ui.View<Msg>) {
             }
 
             // RIGHT TABBED INSPECTOR
-            v.col("inspector", ui.Box { w: .Fixed(268.0), h: .Fill, gap: 6.0, style: p_st }) { mut v =>
+            v.col("inspector", ui.Box { w: .Fixed(274.0), h: .Fill, gap: 6.0, style: p_st }) { mut v =>
                 v.row("insp_tabs", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
                     v.button_styled("tab_sc", "Room", btn_style(mut v, s.inspector_tab is .ScenarioTab), Msg.SetTab { tab: .ScenarioTab })
                     v.button_styled("tab_vh", "Agent", btn_style(mut v, s.inspector_tab is .VehicleTab), Msg.SetTab { tab: .VehicleTab })
@@ -752,7 +1071,7 @@ fn draw_workbench(s: AppState, mut v: ui.View<Msg>) {
                         if s.selected_obstacle_idx is .Some(si) {
                             if si < s.scenario.room.obstacles.len() {
                                 let obs = s.scenario.room.obstacles[si]
-                                v.label_styled("SELECTED OBSTACLE #${obs.id}", h_st)
+                                v.label_styled("OBSTACLE #${obs.id} (drag body/corner)", h_st)
                                 stepper_row(mut v, "ox", "Pos X", fmt1(obs.x), Msg.TuneObsX { delta: -0.5 }, Msg.TuneObsX { delta: 0.5 })
                                 stepper_row(mut v, "oy", "Pos Y", fmt1(obs.y), Msg.TuneObsY { delta: -0.5 }, Msg.TuneObsY { delta: 0.5 })
                                 stepper_row(mut v, "oh", "Height", fmt1(obs.height), Msg.TuneObsH { delta: -0.3 }, Msg.TuneObsH { delta: 0.3 })
@@ -765,6 +1084,8 @@ fn draw_workbench(s: AppState, mut v: ui.View<Msg>) {
                                 v.button_styled("okn", if obs.known_at_start { "Known: YES" } else { "Known: NO (LiDAR)" }, btn_style(mut v, !obs.known_at_start), Msg.ToggleObsKnown)
                                 v.button_styled("odel", "Delete Obstacle", btn_style(mut v, false), Msg.DeleteSelectedObstacle)
                             }
+                        } else {
+                            v.label_styled("Click any obstacle on 2D map to edit.", m_st)
                         }
                     },
                     .VehicleTab => {
@@ -784,6 +1105,24 @@ fn draw_workbench(s: AppState, mut v: ui.View<Msg>) {
                                 stepper_row(mut v, "agz", "Goal Alt Z", fmt1(ag.goal.z), Msg.TuneGoalZ { delta: -0.3 }, Msg.TuneGoalZ { delta: 0.3 })
                             }
                             stepper_row(mut v, "aldr", "LiDAR Range", fmt1(ag.sensor_range), Msg.TuneSensorRange { delta: -1.0 }, Msg.TuneSensorRange { delta: 1.0 })
+
+                            v.row("wp_hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+                                v.label_styled("WAYPOINTS (${ag.waypoints.len()})", h_st)
+                                if ag.waypoints.len() > 0u64 {
+                                    v.button_styled("wp_clr", "Clear", btn_style(mut v, false), Msg.ClearWaypoints)
+                                }
+                            }
+                            if s.selected_waypoint_idx is .Some((wai, wi)) {
+                                if wai == s.selected_agent_idx && wi < ag.waypoints.len() {
+                                    let wp = ag.waypoints[wi]
+                                    stepper_row(mut v, "wpx", "WP#${wi + 1u64} X", fmt1(wp.x), Msg.TuneWpX { delta: -0.5 }, Msg.TuneWpX { delta: 0.5 })
+                                    stepper_row(mut v, "wpy", "WP#${wi + 1u64} Y", fmt1(wp.y), Msg.TuneWpY { delta: -0.5 }, Msg.TuneWpY { delta: 0.5 })
+                                    if ag.kind is .AerialQuadrotor {
+                                        stepper_row(mut v, "wpz", "WP#${wi + 1u64} Z", fmt1(wp.z), Msg.TuneWpZ { delta: -0.3 }, Msg.TuneWpZ { delta: 0.3 })
+                                    }
+                                    v.button_styled("wp_del", "Delete Waypoint", btn_style(mut v, false), Msg.DeleteSelectedWaypoint)
+                                }
+                            }
                         }
                     },
                     .PlannerTab => {
@@ -807,14 +1146,14 @@ fn draw_workbench(s: AppState, mut v: ui.View<Msg>) {
                         stepper_row(mut v, "pwx", "Wind X (m/s)", fmt1(s.scenario.sim.wind_x), Msg.TuneWindX { delta: -0.5 }, Msg.TuneWindX { delta: 0.5 })
                         stepper_row(mut v, "pwy", "Wind Y (m/s)", fmt1(s.scenario.sim.wind_y), Msg.TuneWindY { delta: -0.5 }, Msg.TuneWindY { delta: 0.5 })
                         v.label_styled("Seed: ${s.scenario.sim.seed} | dt: ${s.scenario.sim.dt}s", mono_st)
-                        v.label_styled("Geometry/planner edits reset run; wind & fidelity apply live.", m_st)
+                        v.label_styled("Live obstacle moves trigger LiDAR replans while playing.", m_st)
                     },
                 }
             }
         }
 
-        // 3. BOTTOM COLLAPSIBLE TELEMETRY & REPLAY DRAWER
-        v.col("drawer", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: p_st }) { mut v =>
+        // 3. BOTTOM COLLAPSIBLE TELEMETRY, STRIP CHARTS & REPLAY DRAWER
+        v.col("drawer", ui.Box { w: .Fill, h: .Hug, gap: 5.0, style: p_st }) { mut v =>
             let rep = s.world.report()
             v.row("drw_hdr", ui.Box { w: .Fill, h: .Hug, gap: 8.0, justify: .SpaceBetween, align: .Center }) { mut v =>
                 v.row("drw_stats", ui.Box { w: .Hug, h: .Hug, gap: 12.0, align: .Center }) { mut v =>
@@ -835,27 +1174,44 @@ fn draw_workbench(s: AppState, mut v: ui.View<Msg>) {
                     if s.replay_frame is .Some(rf) {
                         v.button_styled("live_btn", "Replay #${rf} (Live)", btn_style(mut v, true), Msg.ResumeLive)
                     }
-                    v.button_styled("drw_tog", if s.drawer_open { "Hide Timeline" } else { "Show Timeline" }, btn_style(mut v, false), Msg.ToggleDrawer)
+                    v.button_styled("drw_tog", if s.drawer_open { "Hide Telemetry" } else { "Show Telemetry" }, btn_style(mut v, false), Msg.ToggleDrawer)
                 }
             }
 
             if s.drawer_open {
+                let chart_w = std.f32.max((win_w - 48.0) * 0.5, 240.0)
+                v.row("charts_row", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                    v.col("ch_spd", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                        v.label_styled("SPEED (m/s)", m_st)
+                        v.canvas("spd_c", ui.Size { w: chart_w, h: 48.0 }) { mut c, _t =>
+                            draw_strip_chart(mut c, chart_w, 48.0, s.world, s.selected_agent_idx, s.replay_frame, true)
+                        }
+                    }
+                    v.col("ch_clr", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                        v.label_styled("CLEARANCE (m)", m_st)
+                        v.canvas("clr_c", ui.Size { w: chart_w, h: 48.0 }) { mut c, _t =>
+                            draw_strip_chart(mut c, chart_w, 48.0, s.world, s.selected_agent_idx, s.replay_frame, false)
+                        }
+                    }
+                }
+
+                let scrub_w = std.f32.max(win_w - 32.0, 320.0)
                 let total_f = if s.world.frames.len() > 1u64 { s.world.frames.len() - 1u64 } else { 1u64 }
                 let cur_f = match s.replay_frame {
                     .Some(rf) => rf,
                     .None => if s.world.frames.len() > 0u64 { s.world.frames.len() - 1u64 } else { 0u64 },
                 }
-                v.canvas("scrub", ui.Size { w: 1200.0, h: 24.0 }) { mut c, _t =>
-                    let bg_a = ui.canvas.Pt.new(0.0, 8.0)
-                    let bg_b = ui.canvas.Pt.new(1200.0, 16.0)
-                    c.tri_solid(bg_a, ui.canvas.Pt.new(1200.0, 8.0), bg_b, COL_BG_CANVAS, 0u32)
-                    c.tri_solid(bg_a, bg_b, ui.canvas.Pt.new(0.0, 16.0), COL_BG_CANVAS, 0u32)
+                v.canvas("scrub", ui.Size { w: scrub_w, h: 22.0 }) { mut c, _t =>
+                    let bg_a = ui.canvas.Pt.new(0.0, 7.0)
+                    let bg_b = ui.canvas.Pt.new(scrub_w, 15.0)
+                    c.tri_solid(bg_a, ui.canvas.Pt.new(scrub_w, 7.0), bg_b, COL_BG_CANVAS, 0u32)
+                    c.tri_solid(bg_a, bg_b, ui.canvas.Pt.new(0.0, 15.0), COL_BG_CANVAS, 0u32)
                     let frac = cur_f.to_f32() / total_f.to_f32()
-                    let kx = frac * 1200.0
-                    c.line(ui.canvas.Pt.new(0.0, 12.0), ui.canvas.Pt.new(kx, 12.0), ui.canvas.StrokeStyle { width: 4.0, ink: COL_CYAN })
-                    c.ring(ui.canvas.Pt.new(kx, 12.0), 6.0, 0.0, std.f32.TAU, 1.0, ui.canvas.StrokeStyle { width: 2.2, ink: COL_EMERALD })
+                    let kx = frac * scrub_w
+                    c.line(ui.canvas.Pt.new(0.0, 11.0), ui.canvas.Pt.new(kx, 11.0), ui.canvas.StrokeStyle { width: 4.0, ink: COL_CYAN })
+                    c.ring(ui.canvas.Pt.new(kx, 11.0), 6.0, 0.0, std.f32.TAU, 1.0, ui.canvas.StrokeStyle { width: 2.2, ink: COL_EMERALD })
                 }
-                v.on_drag { ev => .Some(Msg.ScrubReplay { x: ev.x, w: ev.rect.w }) }
+                v.on_drag { ev => .Some(Msg.ScrubReplay { lx: ev.x - ev.rect.x, w: ev.rect.w }) }
             }
         }
     }

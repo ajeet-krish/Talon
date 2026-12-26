@@ -40,8 +40,8 @@ pub fn Viewport2DTransform.to_world(t: Viewport2DTransform, sx: f32, sy: f32) ->
     let wx = ((sx - t.origin_x) / std.f32.max(t.scale, 1.0)).to_f64()
     let wy = ((t.origin_y - sy) / std.f32.max(t.scale, 1.0)).to_f64()
     (
-        std.f64.clamp(wx, 0.5, t.room_w - 0.5),
-        std.f64.clamp(wy, 0.5, t.room_d - 0.5),
+        std.f64.clamp(wx, 0.4, t.room_w - 0.4),
+        std.f64.clamp(wy, 0.4, t.room_d - 0.4),
     )
 }
 
@@ -62,7 +62,7 @@ fn stroke_rect_2d(mut c: ui.canvas.Ctx, a: ui.canvas.Pt, b: ui.canvas.Pt, st: ui
 }
 
 fn fill_circle_2d(mut c: ui.canvas.Ctx, center: ui.canvas.Pt, radius_px: f32, ink: ui.Color) {
-    let segs = 20u64
+    let segs = 10u64
     for i in 0..segs {
         let a0 = (i.to_f32() / segs.to_f32()) * std.f32.TAU
         let a1 = ((i + 1u64).to_f32() / segs.to_f32()) * std.f32.TAU
@@ -72,13 +72,59 @@ fn fill_circle_2d(mut c: ui.canvas.Ctx, center: ui.canvas.Pt, radius_px: f32, in
     }
 }
 
+pub fn obstacle_handle_world(obs: Obstacle) -> (f64, f64) {
+    match obs.shape {
+        .Box { width, depth } => (obs.x + width * 0.5, obs.y + depth * 0.5),
+        .Cylinder { radius } => (obs.x + radius, obs.y),
+        .KeepOutSphere { radius } => (obs.x + radius, obs.y),
+    }
+}
+
+pub fn hit_test_resize_handle_2d(room: Room, selected_obs: Option<u64>, wx: f64, wy: f64, tol: f64) -> Option<u64> {
+    if selected_obs is .Some(si) {
+        if si < room.obstacles.len() {
+            let (hx, hy) = obstacle_handle_world(room.obstacles[si])
+            if Vec2.dist(Vec2.new(wx, wy), Vec2.new(hx, hy)) <= tol {
+                return .Some(si)
+            }
+        }
+    }
+    .None
+}
+
+pub fn hit_test_waypoint_2d(agents: Vec<AgentConfig>, wx: f64, wy: f64, tol: f64) -> Option<(u64, u64)> {
+    for ai in 0..agents.len() {
+        for wi in 0..agents[ai].waypoints.len() {
+            let wp = agents[ai].waypoints[wi]
+            if Vec2.dist(Vec2.new(wx, wy), Vec2.new(wp.x, wp.y)) <= tol {
+                return .Some((ai, wi))
+            }
+        }
+    }
+    .None
+}
+
+/// Returns (agent_idx, is_start) if within `tol` meters of an agent's start or goal.
+pub fn hit_test_start_goal_2d(agents: Vec<AgentConfig>, wx: f64, wy: f64, tol: f64) -> Option<(u64, bool)> {
+    for ai in 0..agents.len() {
+        let ag = agents[ai]
+        if Vec2.dist(Vec2.new(wx, wy), Vec2.new(ag.start.x, ag.start.y)) <= tol {
+            return .Some((ai, true))
+        }
+        if Vec2.dist(Vec2.new(wx, wy), Vec2.new(ag.goal.x, ag.goal.y)) <= tol {
+            return .Some((ai, false))
+        }
+    }
+    .None
+}
+
 pub fn hit_test_obstacle_2d(room: Room, wx: f64, wy: f64) -> Option<u64> {
     let i = room.obstacles.len()
     while i > 0u64 {
         i = i - 1u64
         let obs = room.obstacles[i]
         let c = obstacle_clearance(obs, Vec3 { x: wx, y: wy, z: obs.z_base + obs.height * 0.5 }, 0.0, .GroundDiffDrive)
-        if c <= 0.15 {
+        if c <= 0.2 {
             return .Some(i)
         }
     }
@@ -93,28 +139,26 @@ pub fn draw_viewport_2d(
     world_b: Option<SimWorld>,
     replay_frame: Option<u64>,
     selected_obs: Option<u64>,
+    selected_wp: Option<(u64, u64)>,
     show_lidar: bool,
     show_inflation: bool,
 ) {
-    // Background fill
     fill_rect_2d(mut c, ui.canvas.Pt.new(0.0, 0.0), ui.canvas.Pt.new(bounds.w, bounds.h), COL_BG_CANVAS)
 
     let room = world.room
     let tf = Viewport2DTransform.fit(bounds, room)
 
-    // 1m metric grid
+    // 2m metric grid (keeps stroke count well under 256)
     let grid_st = ui.canvas.StrokeStyle { width: 1.0, ink: COL_GRID }
-    let nx_lines = std.f64.floor(room.width).to_u64()
+    let nx_lines = std.f64.floor(room.width * 0.5).to_u64()
     for gx in 0..=nx_lines {
-        let p0 = tf.to_screen(gx.to_f64(), 0.0)
-        let p1 = tf.to_screen(gx.to_f64(), room.depth)
-        c.line(p0, p1, grid_st)
+        let wx = gx.to_f64() * 2.0
+        c.line(tf.to_screen(wx, 0.0), tf.to_screen(wx, room.depth), grid_st)
     }
-    let ny_lines = std.f64.floor(room.depth).to_u64()
+    let ny_lines = std.f64.floor(room.depth * 0.5).to_u64()
     for gy in 0..=ny_lines {
-        let p0 = tf.to_screen(0.0, gy.to_f64())
-        let p1 = tf.to_screen(room.width, gy.to_f64())
-        c.line(p0, p1, grid_st)
+        let wy = gy.to_f64() * 2.0
+        c.line(tf.to_screen(0.0, wy), tf.to_screen(room.width, wy), grid_st)
     }
 
     // Room boundary walls
@@ -160,7 +204,7 @@ pub fn draw_viewport_2d(
                     let ip1 = tf.to_screen(obs.x + width * 0.5 + inf_pad, obs.y + depth * 0.5 + inf_pad)
                     stroke_rect_2d(mut c, ip0, ip1, ui.canvas.StrokeStyle {
                         width: 1.0,
-                        ink: ui.Color { r: 0.96, g: 0.68, b: 0.16, a: 0.35 },
+                        ink: ui.Color { r: 0.96, g: 0.68, b: 0.16, a: 0.32 },
                         dash_period: 6.0,
                         dash_duty: 0.5,
                     })
@@ -178,7 +222,7 @@ pub fn draw_viewport_2d(
                         0.0,
                         std.f32.TAU,
                         1.0,
-                        ui.canvas.StrokeStyle { width: 1.0, ink: ui.Color { r: 0.96, g: 0.68, b: 0.16, a: 0.35 } },
+                        ui.canvas.StrokeStyle { width: 1.0, ink: ui.Color { r: 0.96, g: 0.68, b: 0.16, a: 0.32 } },
                     )
                 }
             },
@@ -194,6 +238,15 @@ pub fn draw_viewport_2d(
                 })
             },
         }
+
+        // Corner/edge resize handle on selected obstacle
+        if is_sel {
+            let (hx, hy) = obstacle_handle_world(obs)
+            let hp = tf.to_screen(hx, hy)
+            let ha = ui.canvas.Pt.new(hp.x - 5.0, hp.y - 5.0)
+            let hb = ui.canvas.Pt.new(hp.x + 5.0, hp.y + 5.0)
+            fill_rect_2d(mut c, ha, hb, COL_CYAN)
+        }
     }
 
     // A/B comparison global path (violet)
@@ -208,7 +261,6 @@ pub fn draw_viewport_2d(
         }
     }
 
-    // Agents: planned path, actual trail, LiDAR rays, start/goal, and vehicle glyph
     let frame_idx = match replay_frame {
         .Some(fi) => if fi < world.frames.len() { fi } else { world.frames.len() - 1u64 },
         .None => if world.frames.len() > 0u64 { world.frames.len() - 1u64 } else { 0u64 },
@@ -225,23 +277,52 @@ pub fn draw_viewport_2d(
             c.line(p0, p1, plan_st)
         }
 
-        // Actual traveled trail up to replay_frame (emerald)
+        // Actual traveled trail decimated to <= 64 segments to stay inside Ctx stroke budget
         let trail_end = if replay_frame is .Some(_) {
             std.num.min(frame_idx + 1u64, ag.actual_path.len())
         } else {
             ag.actual_path.len()
         }
-        let trail_st = ui.canvas.StrokeStyle { width: 2.2, ink: COL_EMERALD }
-        for k in 1..trail_end {
-            let p0 = tf.to_screen(ag.actual_path[k - 1u64].x, ag.actual_path[k - 1u64].y)
-            let p1 = tf.to_screen(ag.actual_path[k].x, ag.actual_path[k].y)
-            c.line(p0, p1, trail_st)
+        if trail_end > 1u64 {
+            let stride = if trail_end > 64u64 { trail_end / 64u64 } else { 1u64 }
+            let trail_st = ui.canvas.StrokeStyle { width: 2.2, ink: COL_EMERALD }
+            let prev_pt = ag.actual_path[0u64]
+            let k = stride
+            while k < trail_end {
+                let cur_pt = ag.actual_path[k]
+                c.line(tf.to_screen(prev_pt.x, prev_pt.y), tf.to_screen(cur_pt.x, cur_pt.y), trail_st)
+                prev_pt = cur_pt
+                k = k + stride
+            }
+            let last_pt = ag.actual_path[trail_end - 1u64]
+            c.line(tf.to_screen(prev_pt.x, prev_pt.y), tf.to_screen(last_pt.x, last_pt.y), trail_st)
+        }
+
+        // Intermediate waypoints (diamonds)
+        for wi in 0..ag.cfg.waypoints.len() {
+            let wp = ag.cfg.waypoints[wi]
+            let wpt = tf.to_screen(wp.x, wp.y)
+            let is_wp_sel = match selected_wp {
+                .Some((sai, swi)) => sai == ai && swi == wi,
+                .None => false,
+            }
+            let wp_ink = if is_wp_sel { COL_CYAN } else { COL_AMBER }
+            let r = if is_wp_sel { 7.0 } else { 5.5 }
+            let p_top = ui.canvas.Pt.new(wpt.x, wpt.y - r)
+            let p_rgt = ui.canvas.Pt.new(wpt.x + r, wpt.y)
+            let p_bot = ui.canvas.Pt.new(wpt.x, wpt.y + r)
+            let p_lft = ui.canvas.Pt.new(wpt.x - r, wpt.y)
+            let w_st = ui.canvas.StrokeStyle { width: 2.0, ink: wp_ink }
+            c.line(p_top, p_rgt, w_st)
+            c.line(p_rgt, p_bot, w_st)
+            c.line(p_bot, p_lft, w_st)
+            c.line(p_lft, p_top, w_st)
         }
 
         // Start & Goal markers
         let sp = tf.to_screen(ag.cfg.start.x, ag.cfg.start.y)
         let gp = tf.to_screen(ag.cfg.goal.x, ag.cfg.goal.y)
-        c.ring(sp, 6.0, 0.0, std.f32.TAU, 1.0, ui.canvas.StrokeStyle { width: 1.8, ink: COL_CYAN })
+        c.ring(sp, 6.0, 0.0, std.f32.TAU, 1.0, ui.canvas.StrokeStyle { width: 2.0, ink: COL_CYAN })
         fill_circle_2d(mut c, gp, 5.5, COL_EMERALD)
         c.ring(gp, (ag.cfg.goal_tolerance.to_f32()) * tf.scale, 0.0, std.f32.TAU, 1.0, ui.canvas.StrokeStyle { width: 1.2, ink: COL_EMERALD })
 
@@ -252,10 +333,13 @@ pub fn draw_viewport_2d(
             ag.pose
         }
 
-        // LiDAR fan (live mode)
-        if show_lidar && replay_frame is .None {
+        // LiDAR fan strided to <= 24 rays
+        if show_lidar && replay_frame is .None && ag.last_scan.rays.len() > 0u64 {
             let vp = tf.to_screen(pose.x, pose.y)
-            for ray in ag.last_scan.rays {
+            let ray_stride = if ag.last_scan.rays.len() > 24u64 { ag.last_scan.rays.len() / 24u64 } else { 1u64 }
+            let ri = 0u64
+            while ri < ag.last_scan.rays.len() {
+                let ray = ag.last_scan.rays[ri]
                 let hp = tf.to_screen(ray.hit_x, ray.hit_y)
                 let r_ink = if ray.hit_obstacle {
                     ui.Color { r: 0.96, g: 0.68, b: 0.16, a: 0.35 }
@@ -263,6 +347,7 @@ pub fn draw_viewport_2d(
                     ui.Color { r: 0.14, g: 0.82, b: 0.93, a: 0.14 }
                 }
                 c.line(vp, hp, ui.canvas.StrokeStyle { width: 1.0, ink: r_ink })
+                ri = ri + ray_stride
             }
         }
 

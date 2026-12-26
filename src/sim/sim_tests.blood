@@ -92,3 +92,18 @@ test "deterministic replay parity property" {
             && rep_a.total_replans == rep_b.total_replans
     }
 }
+
+test "multi waypoint drone mission" {
+    let sc = scenario_ground_empty_room()
+    sc.agents[0u64].kind = .AerialQuadrotor
+    sc.agents[0u64].local_avoidance = .Reactive3D
+    sc.agents[0u64].start = Pose { x: 2.0, y: 2.0, z: 1.5 }
+    sc.agents[0u64].waypoints = [Vec3.new(6.0, 12.0, 2.5), Vec3.new(13.0, 4.0, 2.0)]
+    sc.agents[0u64].goal = Pose { x: 17.0, y: 12.0, z: 1.5 }
+    let w = SimWorld.new(sc)
+    w.run_to_completion()
+    let rep = w.report()
+    assert rep.all_goals_reached
+    assert rep.total_collisions == 0u64
+    assert rep.total_path_length > 20.0
+}
