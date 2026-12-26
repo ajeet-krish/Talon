@@ -1,0 +1,266 @@
+namespace talon
+
+@derive(Copy, Eq)
+pub struct Camera3D {
+    pub yaw: f32 = 0.75
+    pub pitch: f32 = 0.58
+    pub distance: f32 = 24.0
+    pub target_x: f32 = 10.0
+    pub target_y: f32 = 8.0
+    pub target_z: f32 = 1.5
+}
+
+fn project_3d(vp: math.Mat4, bounds: ui.Rect, p: Vec3) -> Option<(ui.canvas.Pt, f32)> {
+    let v4 = math.Vec4.new(p.x.to_f32(), p.y.to_f32(), p.z.to_f32(), 1.0)
+    let clip = math.Mat4.mul_vec4(vp, v4)
+    if clip.w <= 0.1 {
+        return .None
+    }
+    let ndc_x = clip.x / clip.w
+    let ndc_y = clip.y / clip.w
+    let sx = (ndc_x * 0.5 + 0.5) * bounds.w
+    let sy = (0.5 - ndc_y * 0.5) * bounds.h
+    .Some((ui.canvas.Pt.new(sx, sy), clip.w))
+}
+
+fn line_3d(mut c: ui.canvas.Ctx, vp: math.Mat4, bounds: ui.Rect, a: Vec3, b: Vec3, st: ui.canvas.StrokeStyle) {
+    if project_3d(vp, bounds, a) is .Some((pa, _)) {
+        if project_3d(vp, bounds, b) is .Some((pb, _)) {
+            c.line(pa, pb, st)
+        }
+    }
+}
+
+fn quad_3d(mut c: ui.canvas.Ctx, vp: math.Mat4, bounds: ui.Rect, a: Vec3, b: Vec3, d: Vec3, e: Vec3, ink: ui.Color) {
+    if project_3d(vp, bounds, a) is .Some((pa, _)) {
+        if project_3d(vp, bounds, b) is .Some((pb, _)) {
+            if project_3d(vp, bounds, d) is .Some((pd, _)) {
+                if project_3d(vp, bounds, e) is .Some((pe, _)) {
+                    c.tri_solid(pa, pb, pd, ink, 0u32)
+                    c.tri_solid(pa, pd, pe, ink, 0u32)
+                }
+            }
+        }
+    }
+}
+
+fn draw_box_3d(mut c: ui.canvas.Ctx, vp: math.Mat4, bounds: ui.Rect, obs: Obstacle, w: f64, d: f64, fill: ui.Color, edge: ui.Color) {
+    let x0 = obs.x - w * 0.5
+    let x1 = obs.x + w * 0.5
+    let y0 = obs.y - d * 0.5
+    let y1 = obs.y + d * 0.5
+    let z0 = obs.z_base
+    let z1 = obs.z_base + obs.height
+
+    let b00 = Vec3.new(x0, y0, z0)
+    let b10 = Vec3.new(x1, y0, z0)
+    let b11 = Vec3.new(x1, y1, z0)
+    let b01 = Vec3.new(x0, y1, z0)
+    let t00 = Vec3.new(x0, y0, z1)
+    let t10 = Vec3.new(x1, y0, z1)
+    let t11 = Vec3.new(x1, y1, z1)
+    let t01 = Vec3.new(x0, y1, z1)
+
+    let side_fill = ui.Color { r: fill.r * 0.85, g: fill.g * 0.85, b: fill.b * 0.85, a: fill.a }
+    quad_3d(mut c, vp, bounds, b00, b10, t10, t00, side_fill)
+    quad_3d(mut c, vp, bounds, b10, b11, t11, t10, side_fill)
+    quad_3d(mut c, vp, bounds, b11, b01, t01, t11, side_fill)
+    quad_3d(mut c, vp, bounds, b01, b00, t00, t01, side_fill)
+    quad_3d(mut c, vp, bounds, t00, t10, t11, t01, fill)
+
+    let st = ui.canvas.StrokeStyle { width: 1.2, ink: edge }
+    line_3d(mut c, vp, bounds, t00, t10, st)
+    line_3d(mut c, vp, bounds, t10, t11, st)
+    line_3d(mut c, vp, bounds, t11, t01, st)
+    line_3d(mut c, vp, bounds, t01, t00, st)
+    line_3d(mut c, vp, bounds, b00, t00, st)
+    line_3d(mut c, vp, bounds, b10, t10, st)
+    line_3d(mut c, vp, bounds, b11, t11, st)
+    line_3d(mut c, vp, bounds, b01, t01, st)
+}
+
+fn draw_cylinder_3d(mut c: ui.canvas.Ctx, vp: math.Mat4, bounds: ui.Rect, obs: Obstacle, r: f64, fill: ui.Color, edge: ui.Color) {
+    let segs = 12u64
+    let z0 = obs.z_base
+    let z1 = obs.z_base + obs.height
+    let st = ui.canvas.StrokeStyle { width: 1.2, ink: edge }
+    for i in 0..segs {
+        let a0 = (i.to_f64() / segs.to_f64()) * std.f64.TAU
+        let a1 = ((i + 1u64).to_f64() / segs.to_f64()) * std.f64.TAU
+        let p0b = Vec3.new(obs.x + r * std.f64.cos(a0), obs.y + r * std.f64.sin(a0), z0)
+        let p1b = Vec3.new(obs.x + r * std.f64.cos(a1), obs.y + r * std.f64.sin(a1), z0)
+        let p0t = Vec3.new(p0b.x, p0b.y, z1)
+        let p1t = Vec3.new(p1b.x, p1b.y, z1)
+        quad_3d(mut c, vp, bounds, p0b, p1b, p1t, p0t, fill)
+        line_3d(mut c, vp, bounds, p0t, p1t, st)
+        if i % 3u64 == 0u64 {
+            line_3d(mut c, vp, bounds, p0b, p0t, st)
+        }
+    }
+}
+
+pub fn draw_viewport_3d(
+    mut c: ui.canvas.Ctx,
+    bounds: ui.Rect,
+    cam: Camera3D,
+    world: SimWorld,
+    world_b: Option<SimWorld>,
+    replay_frame: Option<u64>,
+    selected_obs: Option<u64>,
+) {
+    let bg_a = ui.canvas.Pt.new(0.0, 0.0)
+    let bg_b = ui.canvas.Pt.new(bounds.w, bounds.h)
+    c.tri_solid(bg_a, ui.canvas.Pt.new(bounds.w, 0.0), bg_b, COL_BG_CANVAS, 0u32)
+    c.tri_solid(bg_a, bg_b, ui.canvas.Pt.new(0.0, bounds.h), COL_BG_CANVAS, 0u32)
+
+    let room = world.room
+    let cp = std.f32.cos(cam.pitch)
+    let eye = math.Vec3.new(
+        cam.target_x + cam.distance * cp * std.f32.cos(cam.yaw),
+        cam.target_y + cam.distance * cp * std.f32.sin(cam.yaw),
+        cam.target_z + cam.distance * std.f32.sin(cam.pitch),
+    )
+    let target = math.Vec3.new(cam.target_x, cam.target_y, cam.target_z)
+    let up = math.Vec3.new(0.0, 0.0, 1.0)
+    let view = math.Mat4.look_at_rh(eye, target, up)
+    let aspect = std.f32.max(bounds.w / std.f32.max(bounds.h, 1.0), 0.2)
+    let proj = math.Mat4.perspective_rh_zo(0.785398, aspect, 0.2, 200.0)
+    let vp = math.Mat4.mul(proj, view)
+
+    // Floor grid (2m spacing)
+    let grid_st = ui.canvas.StrokeStyle { width: 1.0, ink: COL_GRID }
+    let x_steps = std.f64.floor(room.width * 0.5).to_u64()
+    for gx in 0..=x_steps {
+        let wx = gx.to_f64() * 2.0
+        line_3d(mut c, vp, bounds, Vec3.new(wx, 0.0, 0.0), Vec3.new(wx, room.depth, 0.0), grid_st)
+    }
+    let y_steps = std.f64.floor(room.depth * 0.5).to_u64()
+    for gy in 0..=y_steps {
+        let wy = gy.to_f64() * 2.0
+        line_3d(mut c, vp, bounds, Vec3.new(0.0, wy, 0.0), Vec3.new(room.width, wy, 0.0), grid_st)
+    }
+
+    // Room bounding box wireframe
+    let wall_st = ui.canvas.StrokeStyle { width: 1.2, ink: ui.Color { r: 0.30, g: 0.38, b: 0.50, a: 0.7 } }
+    let rw = room.width
+    let rd = room.depth
+    let rc = room.ceiling
+    line_3d(mut c, vp, bounds, Vec3.new(0.0, 0.0, 0.0), Vec3.new(rw, 0.0, 0.0), wall_st)
+    line_3d(mut c, vp, bounds, Vec3.new(rw, 0.0, 0.0), Vec3.new(rw, rd, 0.0), wall_st)
+    line_3d(mut c, vp, bounds, Vec3.new(rw, rd, 0.0), Vec3.new(0.0, rd, 0.0), wall_st)
+    line_3d(mut c, vp, bounds, Vec3.new(0.0, rd, 0.0), Vec3.new(0.0, 0.0, 0.0), wall_st)
+    line_3d(mut c, vp, bounds, Vec3.new(0.0, 0.0, rc), Vec3.new(rw, 0.0, rc), wall_st)
+    line_3d(mut c, vp, bounds, Vec3.new(rw, 0.0, rc), Vec3.new(rw, rd, rc), wall_st)
+    line_3d(mut c, vp, bounds, Vec3.new(rw, rd, rc), Vec3.new(0.0, rd, rc), wall_st)
+    line_3d(mut c, vp, bounds, Vec3.new(0.0, rd, rc), Vec3.new(0.0, 0.0, rc), wall_st)
+    line_3d(mut c, vp, bounds, Vec3.new(0.0, 0.0, 0.0), Vec3.new(0.0, 0.0, rc), wall_st)
+    line_3d(mut c, vp, bounds, Vec3.new(rw, 0.0, 0.0), Vec3.new(rw, 0.0, rc), wall_st)
+    line_3d(mut c, vp, bounds, Vec3.new(rw, rd, 0.0), Vec3.new(rw, rd, rc), wall_st)
+    line_3d(mut c, vp, bounds, Vec3.new(0.0, rd, 0.0), Vec3.new(0.0, rd, rc), wall_st)
+
+    // Obstacles
+    for idx in 0..room.obstacles.len() {
+        let obs = room.obstacles[idx]
+        let is_sel = match selected_obs {
+            .Some(si) => si == idx,
+            .None => false,
+        }
+        let fill = if !obs.known_at_start {
+            ui.Color { r: 0.72, g: 0.45, b: 0.12, a: 0.55 }
+        } else {
+            ui.Color { r: 0.24, g: 0.32, b: 0.46, a: 0.65 }
+        }
+        let edge = if is_sel { COL_CYAN } else if !obs.known_at_start { COL_AMBER } else { COL_TEXT_MUTED }
+        match obs.shape {
+            .Box { width, depth } => draw_box_3d(mut c, vp, bounds, obs, width, depth, fill, edge),
+            .Cylinder { radius } => draw_cylinder_3d(mut c, vp, bounds, obs, radius, fill, edge),
+            .KeepOutSphere { radius } => {
+                let cz = obs.z_base + obs.height * 0.5
+                let sphere_st = ui.canvas.StrokeStyle { width: 1.4, ink: if is_sel { COL_CYAN } else { COL_ROSE } }
+                let segs = 16u64
+                for k in 0..segs {
+                    let a0 = (k.to_f64() / segs.to_f64()) * std.f64.TAU
+                    let a1 = ((k + 1u64).to_f64() / segs.to_f64()) * std.f64.TAU
+                    // XY equator
+                    line_3d(
+                        mut c, vp, bounds,
+                        Vec3.new(obs.x + radius * std.f64.cos(a0), obs.y + radius * std.f64.sin(a0), cz),
+                        Vec3.new(obs.x + radius * std.f64.cos(a1), obs.y + radius * std.f64.sin(a1), cz),
+                        sphere_st,
+                    )
+                    // XZ meridian
+                    line_3d(
+                        mut c, vp, bounds,
+                        Vec3.new(obs.x + radius * std.f64.cos(a0), obs.y, cz + radius * std.f64.sin(a0)),
+                        Vec3.new(obs.x + radius * std.f64.cos(a1), obs.y, cz + radius * std.f64.sin(a1)),
+                        sphere_st,
+                    )
+                    // YZ meridian
+                    line_3d(
+                        mut c, vp, bounds,
+                        Vec3.new(obs.x, obs.y + radius * std.f64.cos(a0), cz + radius * std.f64.sin(a0)),
+                        Vec3.new(obs.x, obs.y + radius * std.f64.cos(a1), cz + radius * std.f64.sin(a1)),
+                        sphere_st,
+                    )
+                }
+            },
+        }
+    }
+
+    // A/B comparison path
+    if world_b is .Some(wb) {
+        let ab_st = ui.canvas.StrokeStyle { width: 1.8, ink: COL_VIOLET }
+        for ag in wb.agents {
+            for k in 1..ag.global_path.len() {
+                line_3d(mut c, vp, bounds, ag.global_path[k - 1u64], ag.global_path[k], ab_st)
+            }
+        }
+    }
+
+    let frame_idx = match replay_frame {
+        .Some(fi) => if fi < world.frames.len() { fi } else { world.frames.len() - 1u64 },
+        .None => if world.frames.len() > 0u64 { world.frames.len() - 1u64 } else { 0u64 },
+    }
+
+    for ai in 0..world.agents.len() {
+        let ag = world.agents[ai]
+        let plan_st = ui.canvas.StrokeStyle { width: 1.6, ink: COL_CYAN }
+        for k in 1..ag.global_path.len() {
+            line_3d(mut c, vp, bounds, ag.global_path[k - 1u64], ag.global_path[k], plan_st)
+        }
+        let trail_end = if replay_frame is .Some(_) {
+            std.num.min(frame_idx + 1u64, ag.actual_path.len())
+        } else {
+            ag.actual_path.len()
+        }
+        let trail_st = ui.canvas.StrokeStyle { width: 2.2, ink: COL_EMERALD }
+        for k in 1..trail_end {
+            line_3d(mut c, vp, bounds, ag.actual_path[k - 1u64], ag.actual_path[k], trail_st)
+        }
+
+        let pose = if world.frames.len() > 0u64 && ai < world.frames[frame_idx].agents.len() {
+            world.frames[frame_idx].agents[ai].pose
+        } else {
+            ag.pose
+        }
+        let pos = Pose.pos(pose)
+
+        // Plumb line for aerial drone
+        if ag.cfg.kind is .AerialQuadrotor {
+            line_3d(
+                mut c, vp, bounds,
+                Vec3.new(pos.x, pos.y, 0.0),
+                pos,
+                ui.canvas.StrokeStyle { width: 1.2, ink: ui.Color { r: 0.96, g: 0.68, b: 0.16, a: 0.55 } },
+            )
+        }
+
+        if project_3d(vp, bounds, pos) is .Some((sp, _)) {
+            let color = match ag.cfg.kind {
+                .GroundDiffDrive => COL_CYAN,
+                .AerialQuadrotor => COL_AMBER,
+            }
+            c.ring(sp, 7.0, 0.0, std.f32.TAU, 1.0, ui.canvas.StrokeStyle { width: 2.4, ink: color })
+        }
+    }
+}

@@ -1,0 +1,64 @@
+namespace talon
+
+pub const COL_BG_ROOT: ui.Color = ui.Color { r: 0.045, g: 0.060, b: 0.088, a: 1.0 }
+pub const COL_BG_PANEL: ui.Color = ui.Color { r: 0.072, g: 0.094, b: 0.132, a: 1.0 }
+pub const COL_BG_CARD: ui.Color = ui.Color { r: 0.098, g: 0.125, b: 0.175, a: 1.0 }
+pub const COL_BG_CANVAS: ui.Color = ui.Color { r: 0.032, g: 0.044, b: 0.066, a: 1.0 }
+pub const COL_BORDER: ui.Color = ui.Color { r: 0.180, g: 0.230, b: 0.310, a: 1.0 }
+pub const COL_TEXT_PRIMARY: ui.Color = ui.Color { r: 0.920, g: 0.945, b: 0.980, a: 1.0 }
+pub const COL_TEXT_MUTED: ui.Color = ui.Color { r: 0.560, g: 0.630, b: 0.730, a: 1.0 }
+
+pub const COL_CYAN: ui.Color = ui.Color { r: 0.140, g: 0.820, b: 0.930, a: 1.0 }
+pub const COL_EMERALD: ui.Color = ui.Color { r: 0.180, g: 0.860, b: 0.540, a: 1.0 }
+pub const COL_AMBER: ui.Color = ui.Color { r: 0.960, g: 0.680, b: 0.160, a: 1.0 }
+pub const COL_ROSE: ui.Color = ui.Color { r: 0.950, g: 0.320, b: 0.400, a: 1.0 }
+pub const COL_VIOLET: ui.Color = ui.Color { r: 0.660, g: 0.440, b: 0.960, a: 1.0 }
+pub const COL_GRID: ui.Color = ui.Color { r: 0.120, g: 0.160, b: 0.230, a: 1.0 }
+
+pub fn panel_style<Msg>(mut v: ui.View<Msg>, pad_px: f32) -> ui.StyleId {
+    v.style(ui.Style {
+        pad: ui.Insets { left: pad_px, top: pad_px, right: pad_px, bottom: pad_px, specified: true },
+        bg: .Some(COL_BG_PANEL),
+        border: .Some(COL_BORDER),
+        border_w: 1.0,
+        radius: 6.0,
+    })
+}
+
+pub fn card_style<Msg>(mut v: ui.View<Msg>, pad_px: f32) -> ui.StyleId {
+    v.style(ui.Style {
+        pad: ui.Insets { left: pad_px, top: pad_px, right: pad_px, bottom: pad_px, specified: true },
+        bg: .Some(COL_BG_CARD),
+        border: .Some(COL_BORDER),
+        border_w: 1.0,
+        radius: 4.0,
+    })
+}
+
+pub fn btn_style<Msg>(mut v: ui.View<Msg>, active: bool) -> ui.StyleId {
+    let bg = if active {
+        ui.Color { r: 0.100, g: 0.340, b: 0.440, a: 1.0 }
+    } else {
+        COL_BG_CARD
+    }
+    let bdr = if active { COL_CYAN } else { COL_BORDER }
+    let txt = if active { COL_CYAN } else { COL_TEXT_PRIMARY }
+    v.style(ui.Style {
+        pad: ui.Insets { left: 8.0, top: 4.0, right: 8.0, bottom: 4.0, specified: true },
+        bg: .Some(bg),
+        hover_bg: .Some(ui.Color { r: 0.140, g: 0.210, b: 0.300, a: 1.0 }),
+        border: .Some(bdr),
+        border_w: 1.0,
+        color: .Some(txt),
+        radius: 4.0,
+        font: ui.Font { size_pt: 11.5 },
+    })
+}
+
+pub fn label_style<Msg>(mut v: ui.View<Msg>, color: ui.Color, size_pt: f32, mono: bool) -> ui.StyleId {
+    let face = if mono { ui.FACE_TABULAR_MONO } else { ui.FACE_REGULAR }
+    v.style(ui.Style {
+        color: .Some(color),
+        font: ui.Font { size_pt, face, explicit_face: mono },
+    })
+}

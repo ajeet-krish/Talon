@@ -1,0 +1,293 @@
+namespace talon
+
+@derive(Copy)
+pub struct Viewport2DTransform {
+    pub origin_x: f32
+    pub origin_y: f32
+    pub scale: f32
+    pub room_w: f64
+    pub room_d: f64
+}
+
+pub fn Viewport2DTransform.fit(bounds: ui.Rect, room: Room) -> Viewport2DTransform {
+    let pad = 24.0
+    let avail_w = std.f32.max(bounds.w - pad * 2.0, 40.0)
+    let avail_h = std.f32.max(bounds.h - pad * 2.0, 40.0)
+    let sx = avail_w / std.f64.max(room.width, 1.0).to_f32()
+    let sy = avail_h / std.f64.max(room.depth, 1.0).to_f32()
+    let scale = std.f32.min(sx, sy)
+    let drawn_w = room.width.to_f32() * scale
+    let drawn_h = room.depth.to_f32() * scale
+    let origin_x = (bounds.w - drawn_w) * 0.5
+    let origin_y = (bounds.h + drawn_h) * 0.5
+    Viewport2DTransform {
+        origin_x,
+        origin_y,
+        scale,
+        room_w: room.width,
+        room_d: room.depth,
+    }
+}
+
+pub fn Viewport2DTransform.to_screen(t: Viewport2DTransform, wx: f64, wy: f64) -> ui.canvas.Pt {
+    ui.canvas.Pt.new(
+        t.origin_x + wx.to_f32() * t.scale,
+        t.origin_y - wy.to_f32() * t.scale,
+    )
+}
+
+pub fn Viewport2DTransform.to_world(t: Viewport2DTransform, sx: f32, sy: f32) -> (f64, f64) {
+    let wx = ((sx - t.origin_x) / std.f32.max(t.scale, 1.0)).to_f64()
+    let wy = ((t.origin_y - sy) / std.f32.max(t.scale, 1.0)).to_f64()
+    (
+        std.f64.clamp(wx, 0.5, t.room_w - 0.5),
+        std.f64.clamp(wy, 0.5, t.room_d - 0.5),
+    )
+}
+
+fn fill_rect_2d(mut c: ui.canvas.Ctx, a: ui.canvas.Pt, b: ui.canvas.Pt, ink: ui.Color) {
+    let p_tr = ui.canvas.Pt.new(b.x, a.y)
+    let p_bl = ui.canvas.Pt.new(a.x, b.y)
+    c.tri_solid(a, p_tr, b, ink, 0u32)
+    c.tri_solid(a, b, p_bl, ink, 0u32)
+}
+
+fn stroke_rect_2d(mut c: ui.canvas.Ctx, a: ui.canvas.Pt, b: ui.canvas.Pt, st: ui.canvas.StrokeStyle) {
+    let p_tr = ui.canvas.Pt.new(b.x, a.y)
+    let p_bl = ui.canvas.Pt.new(a.x, b.y)
+    c.line(a, p_tr, st)
+    c.line(p_tr, b, st)
+    c.line(b, p_bl, st)
+    c.line(p_bl, a, st)
+}
+
+fn fill_circle_2d(mut c: ui.canvas.Ctx, center: ui.canvas.Pt, radius_px: f32, ink: ui.Color) {
+    let segs = 20u64
+    for i in 0..segs {
+        let a0 = (i.to_f32() / segs.to_f32()) * std.f32.TAU
+        let a1 = ((i + 1u64).to_f32() / segs.to_f32()) * std.f32.TAU
+        let p0 = ui.canvas.Pt.new(center.x + std.f32.cos(a0) * radius_px, center.y + std.f32.sin(a0) * radius_px)
+        let p1 = ui.canvas.Pt.new(center.x + std.f32.cos(a1) * radius_px, center.y + std.f32.sin(a1) * radius_px)
+        c.tri_solid(center, p0, p1, ink, 0u32)
+    }
+}
+
+pub fn hit_test_obstacle_2d(room: Room, wx: f64, wy: f64) -> Option<u64> {
+    let i = room.obstacles.len()
+    while i > 0u64 {
+        i = i - 1u64
+        let obs = room.obstacles[i]
+        let c = obstacle_clearance(obs, Vec3 { x: wx, y: wy, z: obs.z_base + obs.height * 0.5 }, 0.0, .GroundDiffDrive)
+        if c <= 0.15 {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+pub fn draw_viewport_2d(
+    mut c: ui.canvas.Ctx,
+    bounds: ui.Rect,
+    sc: Scenario,
+    world: SimWorld,
+    world_b: Option<SimWorld>,
+    replay_frame: Option<u64>,
+    selected_obs: Option<u64>,
+    show_lidar: bool,
+    show_inflation: bool,
+) {
+    // Background fill
+    fill_rect_2d(mut c, ui.canvas.Pt.new(0.0, 0.0), ui.canvas.Pt.new(bounds.w, bounds.h), COL_BG_CANVAS)
+
+    let room = world.room
+    let tf = Viewport2DTransform.fit(bounds, room)
+
+    // 1m metric grid
+    let grid_st = ui.canvas.StrokeStyle { width: 1.0, ink: COL_GRID }
+    let nx_lines = std.f64.floor(room.width).to_u64()
+    for gx in 0..=nx_lines {
+        let p0 = tf.to_screen(gx.to_f64(), 0.0)
+        let p1 = tf.to_screen(gx.to_f64(), room.depth)
+        c.line(p0, p1, grid_st)
+    }
+    let ny_lines = std.f64.floor(room.depth).to_u64()
+    for gy in 0..=ny_lines {
+        let p0 = tf.to_screen(0.0, gy.to_f64())
+        let p1 = tf.to_screen(room.width, gy.to_f64())
+        c.line(p0, p1, grid_st)
+    }
+
+    // Room boundary walls
+    let wall_bl = tf.to_screen(0.0, 0.0)
+    let wall_tr = tf.to_screen(room.width, room.depth)
+    stroke_rect_2d(mut c, wall_bl, wall_tr, ui.canvas.StrokeStyle { width: 2.0, ink: COL_TEXT_MUTED })
+
+    // Obstacles
+    let inf_pad = if sc.agents.len() > 0u64 {
+        sc.agents[0u64].radius + sc.agents[0u64].inflation_radius
+    } else {
+        0.5
+    }
+    for idx in 0..room.obstacles.len() {
+        let obs = room.obstacles[idx]
+        let is_sel = match selected_obs {
+            .Some(si) => si == idx,
+            .None => false,
+        }
+        let h_frac = std.f32.clamp((obs.height / std.f64.max(room.ceiling, 1.0)).to_f32(), 0.2, 1.0)
+        let base_fill = if !obs.known_at_start {
+            ui.Color { r: 0.72, g: 0.45, b: 0.12, a: 0.65 }
+        } else {
+            ui.Color { r: 0.18 + h_frac * 0.18, g: 0.24 + h_frac * 0.12, b: 0.34 + h_frac * 0.16, a: 0.85 }
+        }
+        let border_ink = if is_sel {
+            COL_CYAN
+        } else if !obs.known_at_start {
+            COL_AMBER
+        } else {
+            ui.Color { r: 0.40, g: 0.50, b: 0.65, a: 1.0 }
+        }
+        let b_st = ui.canvas.StrokeStyle { width: if is_sel { 2.5 } else { 1.2 }, ink: border_ink }
+
+        match obs.shape {
+            .Box { width, depth } => {
+                let p0 = tf.to_screen(obs.x - width * 0.5, obs.y - depth * 0.5)
+                let p1 = tf.to_screen(obs.x + width * 0.5, obs.y + depth * 0.5)
+                fill_rect_2d(mut c, p0, p1, base_fill)
+                stroke_rect_2d(mut c, p0, p1, b_st)
+                if show_inflation {
+                    let ip0 = tf.to_screen(obs.x - width * 0.5 - inf_pad, obs.y - depth * 0.5 - inf_pad)
+                    let ip1 = tf.to_screen(obs.x + width * 0.5 + inf_pad, obs.y + depth * 0.5 + inf_pad)
+                    stroke_rect_2d(mut c, ip0, ip1, ui.canvas.StrokeStyle {
+                        width: 1.0,
+                        ink: ui.Color { r: 0.96, g: 0.68, b: 0.16, a: 0.35 },
+                        dash_period: 6.0,
+                        dash_duty: 0.5,
+                    })
+                }
+            },
+            .Cylinder { radius } => {
+                let center = tf.to_screen(obs.x, obs.y)
+                let r_px = radius.to_f32() * tf.scale
+                fill_circle_2d(mut c, center, r_px, base_fill)
+                c.ring(center, r_px, 0.0, std.f32.TAU, 1.0, b_st)
+                if show_inflation {
+                    c.ring(
+                        center,
+                        (radius + inf_pad).to_f32() * tf.scale,
+                        0.0,
+                        std.f32.TAU,
+                        1.0,
+                        ui.canvas.StrokeStyle { width: 1.0, ink: ui.Color { r: 0.96, g: 0.68, b: 0.16, a: 0.35 } },
+                    )
+                }
+            },
+            .KeepOutSphere { radius } => {
+                let center = tf.to_screen(obs.x, obs.y)
+                let r_px = radius.to_f32() * tf.scale
+                fill_circle_2d(mut c, center, r_px, ui.Color { r: 0.65, g: 0.18, b: 0.32, a: 0.45 })
+                c.ring(center, r_px, 0.0, std.f32.TAU, 1.0, ui.canvas.StrokeStyle {
+                    width: if is_sel { 2.5 } else { 1.5 },
+                    ink: if is_sel { COL_CYAN } else { COL_ROSE },
+                    dash_period: 8.0,
+                    dash_duty: 0.55,
+                })
+            },
+        }
+    }
+
+    // A/B comparison global path (violet)
+    if world_b is .Some(wb) {
+        let ab_st = ui.canvas.StrokeStyle { width: 2.0, ink: COL_VIOLET, dash_period: 8.0, dash_duty: 0.6 }
+        for ag in wb.agents {
+            for k in 1..ag.global_path.len() {
+                let p0 = tf.to_screen(ag.global_path[k - 1u64].x, ag.global_path[k - 1u64].y)
+                let p1 = tf.to_screen(ag.global_path[k].x, ag.global_path[k].y)
+                c.line(p0, p1, ab_st)
+            }
+        }
+    }
+
+    // Agents: planned path, actual trail, LiDAR rays, start/goal, and vehicle glyph
+    let frame_idx = match replay_frame {
+        .Some(fi) => if fi < world.frames.len() { fi } else { world.frames.len() - 1u64 },
+        .None => if world.frames.len() > 0u64 { world.frames.len() - 1u64 } else { 0u64 },
+    }
+
+    for ai in 0..world.agents.len() {
+        let ag = world.agents[ai]
+
+        // Planned global path (cyan)
+        let plan_st = ui.canvas.StrokeStyle { width: 1.8, ink: COL_CYAN, dash_period: 7.0, dash_duty: 0.6 }
+        for k in 1..ag.global_path.len() {
+            let p0 = tf.to_screen(ag.global_path[k - 1u64].x, ag.global_path[k - 1u64].y)
+            let p1 = tf.to_screen(ag.global_path[k].x, ag.global_path[k].y)
+            c.line(p0, p1, plan_st)
+        }
+
+        // Actual traveled trail up to replay_frame (emerald)
+        let trail_end = if replay_frame is .Some(_) {
+            std.num.min(frame_idx + 1u64, ag.actual_path.len())
+        } else {
+            ag.actual_path.len()
+        }
+        let trail_st = ui.canvas.StrokeStyle { width: 2.2, ink: COL_EMERALD }
+        for k in 1..trail_end {
+            let p0 = tf.to_screen(ag.actual_path[k - 1u64].x, ag.actual_path[k - 1u64].y)
+            let p1 = tf.to_screen(ag.actual_path[k].x, ag.actual_path[k].y)
+            c.line(p0, p1, trail_st)
+        }
+
+        // Start & Goal markers
+        let sp = tf.to_screen(ag.cfg.start.x, ag.cfg.start.y)
+        let gp = tf.to_screen(ag.cfg.goal.x, ag.cfg.goal.y)
+        c.ring(sp, 6.0, 0.0, std.f32.TAU, 1.0, ui.canvas.StrokeStyle { width: 1.8, ink: COL_CYAN })
+        fill_circle_2d(mut c, gp, 5.5, COL_EMERALD)
+        c.ring(gp, (ag.cfg.goal_tolerance.to_f32()) * tf.scale, 0.0, std.f32.TAU, 1.0, ui.canvas.StrokeStyle { width: 1.2, ink: COL_EMERALD })
+
+        // Current (or replayed) pose
+        let pose = if world.frames.len() > 0u64 && ai < world.frames[frame_idx].agents.len() {
+            world.frames[frame_idx].agents[ai].pose
+        } else {
+            ag.pose
+        }
+
+        // LiDAR fan (live mode)
+        if show_lidar && replay_frame is .None {
+            let vp = tf.to_screen(pose.x, pose.y)
+            for ray in ag.last_scan.rays {
+                let hp = tf.to_screen(ray.hit_x, ray.hit_y)
+                let r_ink = if ray.hit_obstacle {
+                    ui.Color { r: 0.96, g: 0.68, b: 0.16, a: 0.35 }
+                } else {
+                    ui.Color { r: 0.14, g: 0.82, b: 0.93, a: 0.14 }
+                }
+                c.line(vp, hp, ui.canvas.StrokeStyle { width: 1.0, ink: r_ink })
+            }
+        }
+
+        // Vehicle glyph
+        let vp = tf.to_screen(pose.x, pose.y)
+        let r_px = std.f32.max(ag.cfg.radius.to_f32() * tf.scale, 7.0)
+        let yaw_f = pose.yaw.to_f32()
+        match ag.cfg.kind {
+            .GroundDiffDrive => {
+                fill_circle_2d(mut c, vp, r_px, ui.Color { r: 0.14, g: 0.82, b: 0.93, a: 0.32 })
+                c.ring(vp, r_px, 0.0, std.f32.TAU, 1.0, ui.canvas.StrokeStyle { width: 2.2, ink: COL_CYAN })
+                let hx = vp.x + std.f32.cos(yaw_f) * (r_px * 1.35)
+                let hy = vp.y - std.f32.sin(yaw_f) * (r_px * 1.35)
+                c.line(vp, ui.canvas.Pt.new(hx, hy), ui.canvas.StrokeStyle { width: 2.5, ink: COL_TEXT_PRIMARY })
+            },
+            .AerialQuadrotor => {
+                let arm = r_px * 1.15
+                for k in 0..4u64 {
+                    let a = yaw_f + 0.785398 + (k.to_f32() * 1.570796)
+                    let rp = ui.canvas.Pt.new(vp.x + std.f32.cos(a) * arm, vp.y - std.f32.sin(a) * arm)
+                    c.line(vp, rp, ui.canvas.StrokeStyle { width: 2.0, ink: COL_AMBER })
+                    c.ring(rp, r_px * 0.42, 0.0, std.f32.TAU, 1.0, ui.canvas.StrokeStyle { width: 1.5, ink: COL_CYAN })
+                }
+                fill_circle_2d(mut c, vp, r_px * 0.35, COL_AMBER)
+            },
+        }
+    }
+}

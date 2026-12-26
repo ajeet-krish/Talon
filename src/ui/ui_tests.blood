@@ -1,0 +1,41 @@
+namespace talon
+
+test "workbench state scenario switch and obstacle edit" {
+    let s = AppState.new()
+    assert s.scenario.id == "ground_empty_room"
+    assert s.scenario.room.obstacles.len() == 0u64
+
+    // Switch to drone_overflight
+    update_app_state(mut s, Msg.SelectScenario { idx: 2u64 })
+    assert s.scenario.id == "drone_overflight"
+    assert s.scenario.room.obstacles.len() == 3u64
+
+    // Add a Box obstacle via 2D drag tool
+    update_app_state(mut s, Msg.SetTool { tool: .AddBox })
+    update_app_state(mut s, Msg.Drag2D { kind: .Start, x: 200.0, y: 200.0, dx: 0.0, dy: 0.0, w: 600.0, h: 400.0 })
+    assert s.scenario.room.obstacles.len() == 4u64
+
+    // Delete selected obstacle
+    update_app_state(mut s, Msg.DeleteSelectedObstacle)
+    assert s.scenario.room.obstacles.len() == 3u64
+}
+
+test "workbench run, replay scrub, ab compare, and 3d orbit" {
+    let s = AppState.new()
+    update_app_state(mut s, Msg.RunToEnd)
+    assert s.world.finished
+    assert s.world.frames.len() > 10u64
+
+    // Scrub replay timeline
+    update_app_state(mut s, Msg.ScrubReplay { x: 300.0, w: 600.0 })
+    assert s.replay_frame is .Some(_)
+
+    // Toggle A/B compare
+    update_app_state(mut s, Msg.ToggleAbCompare)
+    assert s.world_b is .Some(_)
+
+    // Orbit 3D camera
+    let old_yaw = s.camera.yaw
+    update_app_state(mut s, Msg.Drag3D { dx: 25.0, dy: 10.0 })
+    assert s.camera.yaw != old_yaw
+}

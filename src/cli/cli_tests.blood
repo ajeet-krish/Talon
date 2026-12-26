@@ -1,0 +1,35 @@
+namespace talon
+
+test "csv telemetry export format" {
+    let w = SimWorld.new(scenario_ground_empty_room())
+    w.run_to_completion()
+    let csv = format_telemetry_csv(w)
+    let lines = csv.lines()
+    assert lines[0u64] == "step,time,agent_id,x,y,z,yaw,vx,vy,vz,clearance,dist_to_goal,goal_reached"
+    assert lines.len() == w.frames.len() * w.agents.len() + 1u64
+}
+
+test "monte carlo batch passes" {
+    let summary = run_monte_carlo(scenario_ground_empty_room(), 4u64)
+    assert summary.seeds == 4u64
+    assert summary.passed_runs == 4u64
+    assert summary.failed_runs == 0u64
+    assert summary.total_collisions == 0u64
+}
+
+test "ab compare astar vs thetastar" {
+    let (rep_a, rep_b, cmp) = run_ab_compare(scenario_ground_narrow_passage(), .AStar, .ThetaStar)
+    assert rep_a.all_goals_reached
+    assert rep_b.all_goals_reached
+    assert cmp.delta_collisions == 0i64
+}
+
+test "load scenario json from disk" {
+    let sc = provide { std.sys.Host } { find_scenario("scenarios/drone_overflight.json")? }
+    assert sc.id == "drone_overflight"
+    let w = SimWorld.new(sc)
+    w.run_to_completion()
+    let rep = w.report()
+    assert rep.all_goals_reached
+    assert rep.total_collisions == 0u64
+}
