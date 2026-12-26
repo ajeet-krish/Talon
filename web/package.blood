@@ -1,0 +1,14 @@
+Package {
+    name: "talon_web"
+    version: "0.1.0"
+    entry: "talon_web.main"
+    deps: [
+        Dep { name: "talon", source: .Path { path: ".." }, allow_ffi: true }
+    ]
+    ffi: .Some {
+        value: Ffi {
+            symbols: ["talon_web_*"]
+            common: Link { ld_flags: ["--allow-undefined", "--export-memory"] }
+        }
+    }
+}

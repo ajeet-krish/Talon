@@ -1,4 +1,5 @@
 .blood/
+dist/
 .DS_Store
 *.exe
 *.dll

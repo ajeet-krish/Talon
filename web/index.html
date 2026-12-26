@@ -1,0 +1,715 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Talon Robotics &amp; Drone Simulator (Blood WASM)</title>
+  <style>
+    :root {
+      --bg-root: #0b0f16;
+      --bg-panel: #121822;
+      --bg-card: #19202d;
+      --bg-canvas: #080b11;
+      --border: #2e3b4f;
+      --text: #ebeff7;
+      --muted: #8fa1ba;
+      --cyan: #24d1ed;
+      --emerald: #2edb8a;
+      --amber: #f5ad29;
+      --rose: #f25266;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg-root);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 12px;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .bar {
+      background: var(--bg-panel);
+      border-bottom: 1px solid var(--border);
+      padding: 6px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .group { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+    .brand { color: var(--cyan); font-family: ui-monospace, monospace; font-weight: 700; font-size: 13px; margin-right: 6px; }
+    button {
+      background: var(--bg-card);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 4px 8px;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    button:hover { border-color: var(--cyan); }
+    button.active { background: #195770; border-color: var(--cyan); color: var(--cyan); }
+    .main {
+      flex: 1;
+      display: flex;
+      min-height: 0;
+      gap: 6px;
+      padding: 6px;
+    }
+    .sidebar {
+      width: 200px;
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      overflow-y: auto;
+    }
+    .sidebar h3 { font-size: 11px; color: var(--muted); letter-spacing: 0.05em; margin-top: 4px; }
+    .viewports {
+      flex: 1;
+      display: flex;
+      gap: 6px;
+      min-width: 0;
+      min-height: 0;
+    }
+    .vp-card {
+      flex: 1;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      min-height: 0;
+    }
+    .vp-hdr { font-size: 11px; color: var(--muted); margin-bottom: 4px; display: flex; justify-content: space-between; }
+    canvas {
+      flex: 1;
+      width: 100%;
+      height: 100%;
+      background: var(--bg-canvas);
+      border-radius: 4px;
+      display: block;
+    }
+    .footer {
+      background: var(--bg-panel);
+      border-top: 1px solid var(--border);
+      padding: 6px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .metrics {
+      display: flex;
+      gap: 14px;
+      font-family: ui-monospace, monospace;
+      font-size: 11.5px;
+      flex-wrap: wrap;
+    }
+    .metrics span b { color: var(--cyan); font-weight: 600; }
+    input[type="range"] { width: 100%; accent-color: var(--cyan); }
+    .row { display: flex; justify-content: space-between; align-items: center; gap: 4px; }
+    .mono { font-family: ui-monospace, monospace; font-size: 11px; }
+  </style>
+</head>
+<body>
+  <div class="bar">
+    <div class="group" id="scenarios">
+      <span class="brand">TALON // BLOOD WASM</span>
+    </div>
+    <div class="group">
+      <button id="btn-play">Play</button>
+      <button id="btn-reset">Reset</button>
+      <button id="btn-batch">Monte Carlo (10x)</button>
+      <button id="btn-2d">2D</button>
+      <button id="btn-3d">3D</button>
+      <button id="btn-split" class="active">Split</button>
+    </div>
+  </div>
+
+  <div class="main">
+    <div class="sidebar">
+      <h3>EDIT TOOLS (AUTO-REVERT)</h3>
+      <button id="tool-sel" class="active">Select / Drag</button>
+      <button id="tool-box">+ Box</button>
+      <button id="tool-cyl">+ Cylinder</button>
+      <button id="tool-sph">+ KeepOut</button>
+      <button id="tool-wp">+ Waypoint</button>
+      <button id="tool-start">Set Start</button>
+      <button id="tool-goal">Set Goal</button>
+      <h3>PLANNER</h3>
+      <div class="group">
+        <button id="pl-astar">A*</button>
+        <button id="pl-theta" class="active">Theta*</button>
+        <button id="pl-rrt">RRT*</button>
+      </div>
+      <h3>WAYPOINTS</h3>
+      <div id="wp-list"></div>
+      <h3>OBSTACLES</h3>
+      <div id="obs-list"></div>
+      <h3>BATCH RESULT</h3>
+      <div id="batch-out" class="mono" style="color: var(--muted);">Click Monte Carlo (10x)</div>
+    </div>
+
+    <div class="viewports">
+      <div class="vp-card" id="card-2d">
+        <div class="vp-hdr"><span>2D TOP-DOWN (ENU Z-UP)</span><span id="cursor-readout" class="mono">Drag objects directly</span></div>
+        <canvas id="c2d"></canvas>
+      </div>
+      <div class="vp-card" id="card-3d">
+        <div class="vp-hdr"><span>3D PERSPECTIVE (DRAG TO ORBIT)</span><span class="mono" id="cam-readout"></span></div>
+        <canvas id="c3d"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <div class="footer">
+    <div class="metrics" id="metrics-bar">Loading Blood WASM kernel...</div>
+    <input type="range" id="scrubber" min="0" max="1" value="0" />
+  </div>
+
+  <script>
+    const enc = new TextEncoder();
+    const dec = new TextDecoder();
+
+    let wasm = null;
+    let memBase = 0;
+    let inPtr = 0;
+    let outPtr = 0;
+    const OUT_CAP = 1572864;
+
+    let scenarios = [];
+    let activeIdx = 0;
+    let scenario = null;
+    let simOut = null;
+    let previewPaths = [];
+    let frameIdx = 0;
+    let playing = false;
+    let tool = "select";
+    let viewMode = "split";
+    let selectedObs = -1;
+    let dragTarget = null;
+    let cam = { yaw: 0.75, pitch: 0.58, dist: 24, tx: 10, ty: 8, tz: 1.5 };
+    let drag3d = null;
+
+    function callWithStr(fnName, strArg, extraArg) {
+      const mem = new Uint8Array(wasm.memory.buffer);
+      const bytes = strArg ? enc.encode(strArg) : new Uint8Array(0);
+      mem.set(bytes, inPtr);
+      let written = 0;
+      if (extraArg !== undefined) {
+        written = wasm[fnName](inPtr, bytes.length, BigInt(extraArg), outPtr, OUT_CAP);
+      } else if (strArg !== null) {
+        written = wasm[fnName](inPtr, bytes.length, outPtr, OUT_CAP);
+      } else {
+        written = wasm[fnName](outPtr, OUT_CAP);
+      }
+      if (!written) return null;
+      return JSON.parse(dec.decode(new Uint8Array(wasm.memory.buffer, outPtr, written)));
+    }
+
+    function runSimulation() {
+      simOut = callWithStr("talon_web_simulate", JSON.stringify(scenario));
+      if (!simOut) return;
+      previewPaths = simOut.paths;
+      const scEl = document.getElementById("scrubber");
+      scEl.max = Math.max(0, simOut.frames.length - 1);
+      frameIdx = playing ? 0 : Math.max(0, simOut.frames.length - 1);
+      scEl.value = frameIdx;
+      updateMetrics();
+      renderSidebarLists();
+    }
+
+    function updatePreviewOnly() {
+      const res = callWithStr("talon_web_plan_preview", JSON.stringify(scenario));
+      if (res && res.paths) previewPaths = res.paths;
+    }
+
+    function fit2D(w, h) {
+      const pad = 28;
+      const scale = Math.min((w - pad * 2) / scenario.room.width, (h - pad * 2) / scenario.room.depth);
+      const ox = (w - scenario.room.width * scale) * 0.5;
+      const oy = (h + scenario.room.depth * scale) * 0.5;
+      return {
+        scale,
+        toScreen: (x, y) => [ox + x * scale, oy - y * scale],
+        toWorld: (sx, sy) => [
+          Math.max(0.4, Math.min(scenario.room.width - 0.4, (sx - ox) / scale)),
+          Math.max(0.4, Math.min(scenario.room.depth - 0.4, (oy - sy) / scale)),
+        ],
+      };
+    }
+
+    function draw2D() {
+      const canvas = document.getElementById("c2d");
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width < 10 || rect.height < 10) return;
+      canvas.width = rect.width * devicePixelRatio;
+      canvas.height = rect.height * devicePixelRatio;
+      const ctx = canvas.getContext("2d");
+      ctx.scale(devicePixelRatio, devicePixelRatio);
+      const w = rect.width, h = rect.height;
+      ctx.fillStyle = "#080b11";
+      ctx.fillRect(0, 0, w, h);
+
+      const tf = fit2D(w, h);
+      ctx.strokeStyle = "#1f293b";
+      ctx.lineWidth = 1;
+      for (let gx = 0; gx <= scenario.room.width; gx += 2) {
+        const [x0, y0] = tf.toScreen(gx, 0);
+        const [x1, y1] = tf.toScreen(gx, scenario.room.depth);
+        ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+      }
+      for (let gy = 0; gy <= scenario.room.depth; gy += 2) {
+        const [x0, y0] = tf.toScreen(0, gy);
+        const [x1, y1] = tf.toScreen(scenario.room.width, gy);
+        ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+      }
+      const [bx0, by0] = tf.toScreen(0, scenario.room.depth);
+      const [bx1, by1] = tf.toScreen(scenario.room.width, 0);
+      ctx.strokeStyle = "#8fa1ba";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(bx0, by0, bx1 - bx0, by1 - by0);
+
+      scenario.room.obstacles.forEach((obs, i) => {
+        const sel = i === selectedObs;
+        ctx.fillStyle = obs.known_at_start ? "rgba(56, 75, 107, 0.78)" : "rgba(184, 115, 31, 0.68)";
+        ctx.strokeStyle = sel ? "#24d1ed" : (obs.known_at_start ? "#6b7d99" : "#f5ad29");
+        ctx.lineWidth = sel ? 2.5 : 1.2;
+        if (obs.shape.Box) {
+          const bw = obs.shape.Box.width, bd = obs.shape.Box.depth;
+          const [sx, sy] = tf.toScreen(obs.x - bw / 2, obs.y + bd / 2);
+          ctx.fillRect(sx, sy, bw * tf.scale, bd * tf.scale);
+          ctx.strokeRect(sx, sy, bw * tf.scale, bd * tf.scale);
+        } else if (obs.shape.Cylinder) {
+          const [cx, cy] = tf.toScreen(obs.x, obs.y);
+          ctx.beginPath(); ctx.arc(cx, cy, obs.shape.Cylinder.radius * tf.scale, 0, Math.PI * 2);
+          ctx.fill(); ctx.stroke();
+        } else if (obs.shape.KeepOutSphere) {
+          const [cx, cy] = tf.toScreen(obs.x, obs.y);
+          ctx.fillStyle = "rgba(166, 46, 82, 0.42)";
+          ctx.strokeStyle = sel ? "#24d1ed" : "#f25266";
+          ctx.beginPath(); ctx.arc(cx, cy, obs.shape.KeepOutSphere.radius * tf.scale, 0, Math.PI * 2);
+          ctx.fill(); ctx.stroke();
+        }
+      });
+
+      // Planned paths
+      ctx.strokeStyle = "#24d1ed";
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([5, 4]);
+      for (const p of previewPaths) {
+        if (p.path.length < 2) continue;
+        ctx.beginPath();
+        p.path.forEach((pt, idx) => {
+          const [sx, sy] = tf.toScreen(pt.x, pt.y);
+          if (idx === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+        });
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+
+      // Trail & agents at frameIdx
+      if (simOut && simOut.frames.length > 0) {
+        const fr = simOut.frames[Math.min(frameIdx, simOut.frames.length - 1)];
+        ctx.strokeStyle = "#2edb8a";
+        ctx.lineWidth = 2.2;
+        for (let ai = 0; ai < scenario.agents.length; ai++) {
+          ctx.beginPath();
+          for (let fi = 0; fi <= Math.min(frameIdx, simOut.frames.length - 1); fi++) {
+            const aSnap = simOut.frames[fi].agents[ai];
+            if (!aSnap) continue;
+            const [sx, sy] = tf.toScreen(aSnap.x, aSnap.y);
+            if (fi === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+          }
+          ctx.stroke();
+        }
+        fr.agents.forEach((aSnap, ai) => {
+          const agCfg = scenario.agents[ai];
+          const [vx, vy] = tf.toScreen(aSnap.x, aSnap.y);
+          const rPx = Math.max(7, agCfg.radius * tf.scale);
+          ctx.fillStyle = agCfg.kind === "AerialQuadrotor" ? "rgba(245, 173, 41, 0.35)" : "rgba(36, 209, 237, 0.32)";
+          ctx.strokeStyle = agCfg.kind === "AerialQuadrotor" ? "#f5ad29" : "#24d1ed";
+          ctx.lineWidth = 2.2;
+          ctx.beginPath(); ctx.arc(vx, vy, rPx, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(vx, vy);
+          ctx.lineTo(vx + Math.cos(aSnap.yaw) * rPx * 1.4, vy - Math.sin(aSnap.yaw) * rPx * 1.4);
+          ctx.strokeStyle = "#ffffff"; ctx.stroke();
+        });
+      }
+
+      // Start, goal, waypoints
+      scenario.agents.forEach((ag) => {
+        const [sx, sy] = tf.toScreen(ag.start.x, ag.start.y);
+        const [gx, gy] = tf.toScreen(ag.goal.x, ag.goal.y);
+        ctx.strokeStyle = "#24d1ed"; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(sx, sy, 6, 0, Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = "#2edb8a";
+        ctx.beginPath(); ctx.arc(gx, gy, 5.5, 0, Math.PI * 2); ctx.fill();
+        for (const wp of ag.waypoints) {
+          const [wx, wy] = tf.toScreen(wp.x, wp.y);
+          ctx.strokeStyle = "#f5ad29"; ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(wx, wy - 6); ctx.lineTo(wx + 6, wy); ctx.lineTo(wx, wy + 6); ctx.lineTo(wx - 6, wy); ctx.closePath();
+          ctx.stroke();
+        }
+      });
+    }
+
+    function project3D(p, w, h) {
+      const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+      const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw);
+      const ex = cam.tx + cam.dist * cp * cy;
+      const ey = cam.ty + cam.dist * cp * sy;
+      const ez = cam.tz + cam.dist * sp;
+      const fx = cam.tx - ex, fy = cam.ty - ey, fz = cam.tz - ez;
+      const fl = Math.hypot(fx, fy, fz);
+      const ux = fx / fl, uy = fy / fl, uz = fz / fl;
+      let rx = uy * 1 - uz * 0, ry = uz * 0 - ux * 1, rz = ux * 0 - uy * 0;
+      const rl = Math.hypot(rx, ry, rz) || 1;
+      rx /= rl; ry /= rl; rz /= rl;
+      const vx = ry * uz - rz * uy, vy = rz * ux - rx * uz, vz = rx * uy - ry * ux;
+      const dx = p.x - ex, dy = p.y - ey, dz = p.z - ez;
+      const cx = dx * rx + dy * ry + dz * rz;
+      const cyv = dx * vx + dy * vy + dz * vz;
+      const cz = dx * ux + dy * uy + dz * uz;
+      if (cz <= 0.2) return null;
+      const f = h * 0.9;
+      return [w * 0.5 + (cx / cz) * f, h * 0.5 - (cyv / cz) * f];
+    }
+
+    function line3D(ctx, a, b, w, h) {
+      const pa = project3D(a, w, h), pb = project3D(b, w, h);
+      if (!pa || !pb) return;
+      ctx.beginPath(); ctx.moveTo(pa[0], pa[1]); ctx.lineTo(pb[0], pb[1]); ctx.stroke();
+    }
+
+    function draw3D() {
+      const canvas = document.getElementById("c3d");
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width < 10 || rect.height < 10) return;
+      canvas.width = rect.width * devicePixelRatio;
+      canvas.height = rect.height * devicePixelRatio;
+      const ctx = canvas.getContext("2d");
+      ctx.scale(devicePixelRatio, devicePixelRatio);
+      const w = rect.width, h = rect.height;
+      ctx.fillStyle = "#080b11";
+      ctx.fillRect(0, 0, w, h);
+
+      ctx.strokeStyle = "#1f293b"; ctx.lineWidth = 1;
+      for (let gx = 0; gx <= scenario.room.width; gx += 2) line3D(ctx, { x: gx, y: 0, z: 0 }, { x: gx, y: scenario.room.depth, z: 0 }, w, h);
+      for (let gy = 0; gy <= scenario.room.depth; gy += 2) line3D(ctx, { x: 0, y: gy, z: 0 }, { x: scenario.room.width, y: gy, z: 0 }, w, h);
+
+      ctx.strokeStyle = "rgba(143, 161, 186, 0.5)";
+      const rw = scenario.room.width, rd = scenario.room.depth, rc = scenario.room.ceiling;
+      [[0,0],[rw,0],[rw,rd],[0,rd]].forEach((c, i, arr) => {
+        const n = arr[(i + 1) % 4];
+        line3D(ctx, { x: c[0], y: c[1], z: 0 }, { x: n[0], y: n[1], z: 0 }, w, h);
+        line3D(ctx, { x: c[0], y: c[1], z: rc }, { x: n[0], y: n[1], z: rc }, w, h);
+        line3D(ctx, { x: c[0], y: c[1], z: 0 }, { x: c[0], y: c[1], z: rc }, w, h);
+      });
+
+      scenario.room.obstacles.forEach((obs, idx) => {
+        ctx.strokeStyle = idx === selectedObs ? "#24d1ed" : (obs.known_at_start ? "#8fa1ba" : "#f5ad29");
+        ctx.lineWidth = idx === selectedObs ? 2 : 1.2;
+        const z0 = obs.z_base, z1 = obs.z_base + obs.height;
+        if (obs.shape.Box) {
+          const hw = obs.shape.Box.width / 2, hd = obs.shape.Box.depth / 2;
+          const pts = [[obs.x - hw, obs.y - hd], [obs.x + hw, obs.y - hd], [obs.x + hw, obs.y + hd], [obs.x - hw, obs.y + hd]];
+          pts.forEach((c, i) => {
+            const n = pts[(i + 1) % 4];
+            line3D(ctx, { x: c[0], y: c[1], z: z0 }, { x: n[0], y: n[1], z: z0 }, w, h);
+            line3D(ctx, { x: c[0], y: c[1], z: z1 }, { x: n[0], y: n[1], z: z1 }, w, h);
+            line3D(ctx, { x: c[0], y: c[1], z: z0 }, { x: c[0], y: c[1], z: z1 }, w, h);
+          });
+        } else {
+          const r = obs.shape.Cylinder ? obs.shape.Cylinder.radius : obs.shape.KeepOutSphere.radius;
+          const cz = obs.shape.KeepOutSphere ? z0 + obs.height / 2 : z1;
+          for (let k = 0; k < 12; k++) {
+            const a0 = (k / 12) * Math.PI * 2, a1 = ((k + 1) / 12) * Math.PI * 2;
+            line3D(ctx, { x: obs.x + r * Math.cos(a0), y: obs.y + r * Math.sin(a0), z: cz },
+                        { x: obs.x + r * Math.cos(a1), y: obs.y + r * Math.sin(a1), z: cz }, w, h);
+          }
+        }
+      });
+
+      ctx.strokeStyle = "#24d1ed"; ctx.lineWidth = 1.6;
+      for (const p of previewPaths) {
+        for (let k = 1; k < p.path.length; k++) line3D(ctx, p.path[k - 1], p.path[k], w, h);
+      }
+
+      if (simOut && simOut.frames.length > 0) {
+        const fr = simOut.frames[Math.min(frameIdx, simOut.frames.length - 1)];
+        fr.agents.forEach((aSnap, ai) => {
+          ctx.strokeStyle = "#2edb8a"; ctx.lineWidth = 2;
+          for (let fi = 1; fi <= Math.min(frameIdx, simOut.frames.length - 1); fi++) {
+            const p0 = simOut.frames[fi - 1].agents[ai], p1 = simOut.frames[fi].agents[ai];
+            if (p0 && p1) line3D(ctx, p0, p1, w, h);
+          }
+          if (aSnap.z > 0.1) {
+            ctx.strokeStyle = "rgba(245, 173, 41, 0.5)"; ctx.lineWidth = 1.2;
+            line3D(ctx, { x: aSnap.x, y: aSnap.y, z: 0 }, aSnap, w, h);
+          }
+          const sp = project3D(aSnap, w, h);
+          if (sp) {
+            ctx.strokeStyle = scenario.agents[ai].kind === "AerialQuadrotor" ? "#f5ad29" : "#24d1ed";
+            ctx.lineWidth = 2.4;
+            ctx.beginPath(); ctx.arc(sp[0], sp[1], 7, 0, Math.PI * 2); ctx.stroke();
+          }
+        });
+      }
+    }
+
+    function updateMetrics() {
+      if (!simOut) return;
+      const r = simOut.report;
+      const fr = simOut.frames[Math.min(frameIdx, simOut.frames.length - 1)];
+      const tCur = fr ? fr.t.toFixed(1) : r.total_time.toFixed(1);
+      document.getElementById("metrics-bar").innerHTML =
+        `<span><b>t</b>=${tCur}s / ${r.total_time.toFixed(1)}s</span>` +
+        `<span><b>Goals</b>=${r.all_goals_reached}</span>` +
+        `<span><b>Path</b>=${r.total_path_length.toFixed(2)}m</span>` +
+        `<span><b>MinClear</b>=${r.min_clearance.toFixed(2)}m</span>` +
+        `<span><b>Collisions</b>=${r.total_collisions}</span>` +
+        `<span><b>Replans</b>=${r.total_replans}</span>` +
+        `<span><b>Effort</b>=${r.total_control_effort.toFixed(2)}</span>`;
+    }
+
+    function renderSidebarLists() {
+      const wpDiv = document.getElementById("wp-list");
+      wpDiv.innerHTML = "";
+      if (scenario.agents[0]) {
+        scenario.agents[0].waypoints.forEach((wp, wi) => {
+          const row = document.createElement("div");
+          row.className = "row";
+          row.innerHTML = `<span class="mono">W${wi + 1} (${wp.x.toFixed(1)},${wp.y.toFixed(1)})</span>`;
+          const btn = document.createElement("button");
+          btn.textContent = "x";
+          btn.onclick = () => { scenario.agents[0].waypoints.splice(wi, 1); runSimulation(); };
+          row.appendChild(btn);
+          wpDiv.appendChild(row);
+        });
+      }
+      const obsDiv = document.getElementById("obs-list");
+      obsDiv.innerHTML = "";
+      scenario.room.obstacles.forEach((obs, oi) => {
+        const row = document.createElement("div");
+        row.className = "row";
+        const kind = obs.shape.Box ? "Box" : (obs.shape.Cylinder ? "Cyl" : "Sph");
+        const selBtn = document.createElement("button");
+        selBtn.textContent = `#${obs.id} ${kind}`;
+        if (oi === selectedObs) selBtn.className = "active";
+        selBtn.onclick = () => { selectedObs = oi; renderSidebarLists(); };
+        const delBtn = document.createElement("button");
+        delBtn.textContent = "x";
+        delBtn.onclick = () => { scenario.room.obstacles.splice(oi, 1); selectedObs = -1; runSimulation(); };
+        row.appendChild(selBtn);
+        row.appendChild(delBtn);
+        obsDiv.appendChild(row);
+      });
+    }
+
+    function setTool(t) {
+      tool = t;
+      ["sel", "box", "cyl", "sph", "wp", "start", "goal"].forEach((k) => {
+        document.getElementById("tool-" + k).classList.remove("active");
+      });
+      const map = { select: "sel", box: "box", cyl: "cyl", sph: "sph", wp: "wp", start: "start", goal: "goal" };
+      document.getElementById("tool-" + map[t]).classList.add("active");
+    }
+
+    function setupInteractions() {
+      const c2d = document.getElementById("c2d");
+      c2d.addEventListener("pointerdown", (e) => {
+        const rect = c2d.getBoundingClientRect();
+        const tf = fit2D(rect.width, rect.height);
+        const [wx, wy] = tf.toWorld(e.clientX - rect.left, e.clientY - rect.top);
+        const sx = Math.round(wx * 4) / 4, sy = Math.round(wy * 4) / 4;
+        if (tool === "select") {
+          dragTarget = null;
+          for (let wi = 0; wi < scenario.agents[0].waypoints.length; wi++) {
+            const wp = scenario.agents[0].waypoints[wi];
+            if (Math.hypot(wx - wp.x, wy - wp.y) < 0.75) { dragTarget = { type: "wp", wi }; break; }
+          }
+          if (!dragTarget && Math.hypot(wx - scenario.agents[0].start.x, wy - scenario.agents[0].start.y) < 0.75) {
+            dragTarget = { type: "start" };
+          } else if (!dragTarget && Math.hypot(wx - scenario.agents[0].goal.x, wy - scenario.agents[0].goal.y) < 0.75) {
+            dragTarget = { type: "goal" };
+          } else if (!dragTarget) {
+            for (let i = scenario.room.obstacles.length - 1; i >= 0; i--) {
+              const o = scenario.room.obstacles[i];
+              if (Math.hypot(wx - o.x, wy - o.y) < 1.2) { selectedObs = i; dragTarget = { type: "obs", i }; break; }
+            }
+          }
+        } else {
+          if (tool === "box") {
+            scenario.room.obstacles.push({ id: Date.now() % 10000, x: sx, y: sy, z_base: 0, height: 2, shape: { Box: { width: 1.6, depth: 1.6 } }, known_at_start: true, vx: 0, vy: 0 });
+          } else if (tool === "cyl") {
+            scenario.room.obstacles.push({ id: Date.now() % 10000, x: sx, y: sy, z_base: 0, height: 2.5, shape: { Cylinder: { radius: 0.8 } }, known_at_start: true, vx: 0, vy: 0 });
+          } else if (tool === "sph") {
+            scenario.room.obstacles.push({ id: Date.now() % 10000, x: sx, y: sy, z_base: 1.0, height: 2.2, shape: { KeepOutSphere: { radius: 1.1 } }, known_at_start: true, vx: 0, vy: 0 });
+          } else if (tool === "wp") {
+            const z = scenario.agents[0].kind === "AerialQuadrotor" ? scenario.agents[0].goal.z : 0;
+            scenario.agents[0].waypoints.push({ x: sx, y: sy, z });
+          } else if (tool === "start") {
+            scenario.agents[0].start.x = sx; scenario.agents[0].start.y = sy;
+          } else if (tool === "goal") {
+            scenario.agents[0].goal.x = sx; scenario.agents[0].goal.y = sy;
+          }
+          setTool("select");
+          runSimulation();
+        }
+      });
+      c2d.addEventListener("pointermove", (e) => {
+        const rect = c2d.getBoundingClientRect();
+        const tf = fit2D(rect.width, rect.height);
+        const [wx, wy] = tf.toWorld(e.clientX - rect.left, e.clientY - rect.top);
+        const sx = Math.round(wx * 4) / 4, sy = Math.round(wy * 4) / 4;
+        document.getElementById("cursor-readout").textContent = `(${sx.toFixed(2)}m, ${sy.toFixed(2)}m)`;
+        if (!dragTarget) return;
+        if (dragTarget.type === "obs") {
+          scenario.room.obstacles[dragTarget.i].x = sx;
+          scenario.room.obstacles[dragTarget.i].y = sy;
+        } else if (dragTarget.type === "wp") {
+          scenario.agents[0].waypoints[dragTarget.wi].x = sx;
+          scenario.agents[0].waypoints[dragTarget.wi].y = sy;
+        } else if (dragTarget.type === "start") {
+          scenario.agents[0].start.x = sx; scenario.agents[0].start.y = sy;
+        } else if (dragTarget.type === "goal") {
+          scenario.agents[0].goal.x = sx; scenario.agents[0].goal.y = sy;
+        }
+        updatePreviewOnly();
+      });
+      window.addEventListener("pointerup", () => {
+        if (dragTarget) { dragTarget = null; runSimulation(); }
+        drag3d = null;
+      });
+
+      const c3d = document.getElementById("c3d");
+      c3d.addEventListener("pointerdown", (e) => {
+        drag3d = { x: e.clientX, y: e.clientY, yaw: cam.yaw, pitch: cam.pitch };
+      });
+      c3d.addEventListener("pointermove", (e) => {
+        if (!drag3d) return;
+        cam.yaw = drag3d.yaw - (e.clientX - drag3d.x) * 0.0055;
+        cam.pitch = Math.max(0.12, Math.min(1.45, drag3d.pitch + (e.clientY - drag3d.y) * 0.0045));
+      });
+      c3d.addEventListener("wheel", (e) => {
+        e.preventDefault();
+        cam.dist = Math.max(6, Math.min(60, cam.dist + e.deltaY * 0.02));
+      }, { passive: false });
+
+      document.getElementById("scrubber").addEventListener("input", (e) => {
+        playing = false;
+        document.getElementById("btn-play").textContent = "Play";
+        frameIdx = parseInt(e.target.value, 10) || 0;
+        updateMetrics();
+      });
+      document.getElementById("btn-play").onclick = () => {
+        playing = !playing;
+        if (playing && simOut && frameIdx >= simOut.frames.length - 1) frameIdx = 0;
+        document.getElementById("btn-play").textContent = playing ? "Pause" : "Play";
+      };
+      document.getElementById("btn-reset").onclick = () => { playing = false; runSimulation(); };
+      document.getElementById("btn-batch").onclick = () => {
+        const res = callWithStr("talon_web_batch", JSON.stringify(scenario), 10);
+        if (res) {
+          document.getElementById("batch-out").textContent =
+            `10 seeds: ${res.passed_runs}/10 pass | mean ${res.mean_time.toFixed(2)}s | worst clear ${res.worst_min_clearance.toFixed(2)}m | col ${res.total_collisions}`;
+        }
+      };
+      const setView = (m) => {
+        viewMode = m;
+        document.getElementById("card-2d").style.display = m === "3d" ? "none" : "flex";
+        document.getElementById("card-3d").style.display = m === "2d" ? "none" : "flex";
+        ["2d", "3d", "split"].forEach((k) => document.getElementById("btn-" + k).classList.toggle("active", k === m));
+      };
+      document.getElementById("btn-2d").onclick = () => setView("2d");
+      document.getElementById("btn-3d").onclick = () => setView("3d");
+      document.getElementById("btn-split").onclick = () => setView("split");
+
+      document.getElementById("tool-sel").onclick = () => setTool("select");
+      document.getElementById("tool-box").onclick = () => setTool("box");
+      document.getElementById("tool-cyl").onclick = () => setTool("cyl");
+      document.getElementById("tool-sph").onclick = () => setTool("sph");
+      document.getElementById("tool-wp").onclick = () => setTool("wp");
+      document.getElementById("tool-start").onclick = () => setTool("start");
+      document.getElementById("tool-goal").onclick = () => setTool("goal");
+
+      const setPlanner = (kind, id) => {
+        scenario.agents.forEach((a) => a.global_planner = kind);
+        ["pl-astar", "pl-theta", "pl-rrt"].forEach((k) => document.getElementById(k).classList.toggle("active", k === id));
+        runSimulation();
+      };
+      document.getElementById("pl-astar").onclick = () => setPlanner("AStar", "pl-astar");
+      document.getElementById("pl-theta").onclick = () => setPlanner("ThetaStar", "pl-theta");
+      document.getElementById("pl-rrt").onclick = () => setPlanner("RrtStar", "pl-rrt");
+    }
+
+    function loop() {
+      if (playing && simOut && simOut.frames.length > 0) {
+        frameIdx = Math.min(simOut.frames.length - 1, frameIdx + 1);
+        document.getElementById("scrubber").value = frameIdx;
+        updateMetrics();
+        if (frameIdx >= simOut.frames.length - 1) {
+          playing = false;
+          document.getElementById("btn-play").textContent = "Play";
+        }
+      }
+      if (scenario) {
+        if (viewMode !== "3d") draw2D();
+        if (viewMode !== "2d") draw3D();
+      }
+      requestAnimationFrame(loop);
+    }
+
+    async function boot() {
+      const resp = await fetch("talon_web.wasm");
+      const bytes = await resp.arrayBuffer();
+      const { instance } = await WebAssembly.instantiate(bytes, { env: {} });
+      wasm = instance.exports;
+      const oldPages = wasm.memory.buffer.byteLength / 65536;
+      wasm.memory.grow(32);
+      memBase = oldPages * 65536;
+      inPtr = memBase;
+      outPtr = memBase + 262144;
+
+      scenarios = callWithStr("talon_web_list", null);
+      const scBar = document.getElementById("scenarios");
+      scenarios.forEach((sc, idx) => {
+        const b = document.createElement("button");
+        b.textContent = sc.title.split(": ")[1] || sc.id;
+        if (idx === 0) b.className = "active";
+        b.onclick = () => {
+          activeIdx = idx;
+          scenario = JSON.parse(JSON.stringify(scenarios[idx]));
+          cam.tx = scenario.room.width * 0.5;
+          cam.ty = scenario.room.depth * 0.5;
+          selectedObs = -1;
+          Array.from(scBar.querySelectorAll("button")).forEach((x, j) => x.classList.toggle("active", j === idx));
+          runSimulation();
+        };
+        scBar.appendChild(b);
+      });
+
+      scenario = JSON.parse(JSON.stringify(scenarios[0]));
+      cam.tx = scenario.room.width * 0.5;
+      cam.ty = scenario.room.depth * 0.5;
+      setupInteractions();
+      runSimulation();
+      requestAnimationFrame(loop);
+    }
+
+    boot().catch((err) => {
+      document.getElementById("metrics-bar").textContent = "WASM error: " + err;
+    });
+  </script>
+</body>
+</html>

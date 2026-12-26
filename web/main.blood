@@ -1,0 +1,129 @@
+namespace talon_web
+
+fn write_str_to_buf(s: str, mut out: [u8]) -> u32 {
+    let bytes = std.bytes.of_str(s)
+    let n = bytes.len()
+    if n > out.len() {
+        return 0u32
+    }
+    for i in 0..n {
+        out[i] = bytes[i]
+    }
+    n.to_u32()
+}
+
+fn read_str_from_buf(buf: [u8]) -> str {
+    let v: Vec<u8> = Vec.with_capacity(buf.len())
+    for i in 0..buf.len() {
+        v.push(buf[i])
+    }
+    try { std.text.from_utf8(v)? } catch { std.Malformed { .. } => "" }
+}
+
+@derive(std.Json)
+struct WebPathAgent {
+    id: u64
+    path: Vec<talon.Vec3>
+}
+
+@derive(std.Json)
+struct WebPreviewOut {
+    paths: Vec<WebPathAgent>
+}
+
+@derive(std.Json)
+struct WebAgentSnap {
+    id: u64
+    x: f64
+    y: f64
+    z: f64
+    yaw: f64
+    speed: f64
+    clear: f64
+}
+
+@derive(std.Json)
+struct WebFrame {
+    t: f64
+    agents: Vec<WebAgentSnap>
+}
+
+@derive(std.Json)
+struct WebSimOut {
+    report: talon.RunReport
+    paths: Vec<WebPathAgent>
+    frames: Vec<WebFrame>
+}
+
+@export("talon_web_list")
+pub fn talon_web_list(mut out: [u8]) -> u32 {
+    let list = talon.builtin_scenarios()
+    let json = std.json.encode(list)
+    write_str_to_buf(json, mut out)
+}
+
+@export("talon_web_plan_preview")
+pub fn talon_web_plan_preview(sc_bytes: [u8], mut out: [u8]) -> u32 {
+    let s = read_str_from_buf(sc_bytes)
+    let sc = try { std.json.decode<talon.Scenario>(s)? } catch {
+        std.json.Bad { .. } => return 0u32,
+    }
+    let w = talon.SimWorld.new(sc)
+    let paths: Vec<WebPathAgent> = []
+    for ag in w.agents {
+        paths.push(WebPathAgent { id: ag.cfg.id, path: ag.global_path.clone() })
+    }
+    let res = WebPreviewOut { paths }
+    write_str_to_buf(std.json.encode(res), mut out)
+}
+
+@export("talon_web_simulate")
+pub fn talon_web_simulate(sc_bytes: [u8], mut out: [u8]) -> u32 {
+    let s = read_str_from_buf(sc_bytes)
+    let sc = try { std.json.decode<talon.Scenario>(s)? } catch {
+        std.json.Bad { .. } => return 0u32,
+    }
+    let w = talon.SimWorld.new(sc)
+    w.run_to_completion()
+    let rep = w.report()
+    let paths: Vec<WebPathAgent> = []
+    for ag in w.agents {
+        paths.push(WebPathAgent { id: ag.cfg.id, path: ag.global_path.clone() })
+    }
+    let frames: Vec<WebFrame> = []
+    let stride = if w.frames.len() > 300u64 { w.frames.len() / 300u64 } else { 1u64 }
+    let fi = 0u64
+    while fi < w.frames.len() {
+        let fr = w.frames[fi]
+        let snaps: Vec<WebAgentSnap> = []
+        for a in fr.agents {
+            snaps.push(WebAgentSnap {
+                id: a.id,
+                x: a.pose.x,
+                y: a.pose.y,
+                z: a.pose.z,
+                yaw: a.pose.yaw,
+                speed: talon.Velocity.speed_3d(a.vel),
+                clear: a.min_clearance,
+            })
+        }
+        frames.push(WebFrame { t: fr.time, agents: snaps })
+        fi = fi + stride
+    }
+    let res = WebSimOut { report: rep, paths, frames }
+    write_str_to_buf(std.json.encode(res), mut out)
+}
+
+@export("talon_web_batch")
+pub fn talon_web_batch(sc_bytes: [u8], seeds: u64, mut out: [u8]) -> u32 {
+    let s = read_str_from_buf(sc_bytes)
+    let sc = try { std.json.decode<talon.Scenario>(s)? } catch {
+        std.json.Bad { .. } => return 0u32,
+    }
+    let summary = talon.run_monte_carlo(sc, seeds)
+    write_str_to_buf(std.json.encode(summary), mut out)
+}
+
+pub fn main() -> u8 {
+    0u8
+}
