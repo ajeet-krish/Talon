@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Talon Robotics &amp; Drone Simulator (Blood WASM)</title>
+  <title>Talon Robotics &amp; Drone Simulator</title>
   <style>
     :root {
       --bg-root: #0b0f16;
@@ -28,6 +28,7 @@
       display: flex;
       flex-direction: column;
       overflow: hidden;
+      user-select: none;
     }
     .bar {
       background: var(--bg-panel);
@@ -40,7 +41,7 @@
       flex-wrap: wrap;
     }
     .group { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
-    .brand { color: var(--cyan); font-family: ui-monospace, monospace; font-weight: 700; font-size: 13px; margin-right: 6px; }
+    .brand { color: var(--cyan); font-family: ui-monospace, monospace; font-weight: 700; font-size: 13px; margin-right: 6px; letter-spacing: 0.06em; }
     button {
       background: var(--bg-card);
       color: var(--text);
@@ -56,25 +57,46 @@
       flex: 1;
       display: flex;
       min-height: 0;
-      gap: 6px;
       padding: 6px;
     }
     .sidebar {
-      width: 200px;
+      width: 224px;
+      min-width: 160px;
+      max-width: 420px;
       background: var(--bg-panel);
       border: 1px solid var(--border);
       border-radius: 6px;
       padding: 8px;
       display: flex;
       flex-direction: column;
-      gap: 6px;
+      gap: 5px;
       overflow-y: auto;
+      flex-shrink: 0;
     }
-    .sidebar h3 { font-size: 11px; color: var(--muted); letter-spacing: 0.05em; margin-top: 4px; }
+    .sidebar h3 { font-size: 10.5px; color: var(--muted); letter-spacing: 0.05em; margin-top: 6px; border-top: 1px solid #1e2736; padding-top: 5px; }
+    .sidebar h3:first-child { margin-top: 0; border-top: none; padding-top: 0; }
+    .v-splitter {
+      width: 6px;
+      cursor: col-resize;
+      background: transparent;
+      border-radius: 3px;
+      flex-shrink: 0;
+      margin: 0 2px;
+      transition: background 0.12s;
+    }
+    .v-splitter:hover, .v-splitter.dragging { background: var(--cyan); }
+    .h-splitter {
+      height: 6px;
+      cursor: row-resize;
+      background: #141c28;
+      border-top: 1px solid var(--border);
+      flex-shrink: 0;
+      transition: background 0.12s;
+    }
+    .h-splitter:hover, .h-splitter.dragging { background: var(--cyan); }
     .viewports {
       flex: 1;
       display: flex;
-      gap: 6px;
       min-width: 0;
       min-height: 0;
     }
@@ -86,7 +108,7 @@
       padding: 6px;
       display: flex;
       flex-direction: column;
-      min-width: 0;
+      min-width: 140px;
       min-height: 0;
     }
     .vp-hdr { font-size: 11px; color: var(--muted); margin-bottom: 4px; display: flex; justify-content: space-between; }
@@ -100,11 +122,14 @@
     }
     .footer {
       background: var(--bg-panel);
-      border-top: 1px solid var(--border);
       padding: 6px 10px;
       display: flex;
       flex-direction: column;
       gap: 6px;
+      height: 66px;
+      min-height: 52px;
+      max-height: 220px;
+      flex-shrink: 0;
     }
     .metrics {
       display: flex;
@@ -117,16 +142,54 @@
     input[type="range"] { width: 100%; accent-color: var(--cyan); }
     .row { display: flex; justify-content: space-between; align-items: center; gap: 4px; }
     .mono { font-family: ui-monospace, monospace; font-size: 11px; }
+    .step-row { display: flex; justify-content: space-between; align-items: center; gap: 4px; font-size: 11px; }
+    .step-row .lbl { color: var(--muted); }
+    .step-btns { display: flex; align-items: center; gap: 4px; }
+    .step-btns button { padding: 2px 6px; font-size: 11px; }
+    .wp-detail {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    #ctx-menu {
+      position: fixed;
+      display: none;
+      z-index: 999;
+      background: #141b26;
+      border: 1px solid var(--cyan);
+      border-radius: 6px;
+      padding: 4px;
+      min-width: 175px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+      flex-direction: column;
+      gap: 2px;
+    }
+    #ctx-menu button {
+      text-align: left;
+      background: transparent;
+      border: none;
+      padding: 5px 8px;
+      border-radius: 4px;
+      width: 100%;
+    }
+    #ctx-menu button:hover { background: #1e2c3f; color: var(--cyan); }
+    #ctx-menu .sep { height: 1px; background: var(--border); margin: 2px 0; }
   </style>
 </head>
 <body>
   <div class="bar">
     <div class="group" id="scenarios">
-      <span class="brand">TALON // BLOOD WASM</span>
+      <span class="brand">TALON</span>
     </div>
     <div class="group">
       <button id="btn-play">Play</button>
       <button id="btn-reset">Reset</button>
+      <button id="btn-simspd">1.0x</button>
+      <button id="btn-undo">Undo</button>
       <button id="btn-batch">Monte Carlo (10x)</button>
       <button id="btn-2d">2D</button>
       <button id="btn-3d">3D</button>
@@ -135,45 +198,67 @@
   </div>
 
   <div class="main">
-    <div class="sidebar">
+    <div class="sidebar" id="sidebar">
       <h3>EDIT TOOLS (AUTO-REVERT)</h3>
       <button id="tool-sel" class="active">Select / Drag</button>
-      <button id="tool-box">+ Box</button>
-      <button id="tool-cyl">+ Cylinder</button>
-      <button id="tool-sph">+ KeepOut</button>
-      <button id="tool-wp">+ Waypoint</button>
-      <button id="tool-start">Set Start</button>
-      <button id="tool-goal">Set Goal</button>
+      <div class="group">
+        <button id="tool-box">+ Box</button>
+        <button id="tool-cyl">+ Cyl</button>
+        <button id="tool-sph">+ KeepOut</button>
+      </div>
+      <div class="group">
+        <button id="tool-hum">+ Human</button>
+        <button id="tool-car">+ Car</button>
+      </div>
+      <div class="group">
+        <button id="tool-wp">+ Waypoint</button>
+        <button id="tool-start">Start</button>
+        <button id="tool-goal">Goal</button>
+      </div>
+
+      <h3>AGENT CONTROLS</h3>
+      <div id="agent-controls"></div>
+
       <h3>PLANNER</h3>
       <div class="group">
         <button id="pl-astar">A*</button>
         <button id="pl-theta" class="active">Theta*</button>
         <button id="pl-rrt">RRT*</button>
       </div>
+
       <h3>WAYPOINTS</h3>
       <div id="wp-list"></div>
+      <div id="wp-detail"></div>
+
       <h3>OBSTACLES</h3>
       <div id="obs-list"></div>
+
       <h3>BATCH RESULT</h3>
       <div id="batch-out" class="mono" style="color: var(--muted);">Click Monte Carlo (10x)</div>
     </div>
 
-    <div class="viewports">
-      <div class="vp-card" id="card-2d">
-        <div class="vp-hdr"><span>2D TOP-DOWN (ENU Z-UP)</span><span id="cursor-readout" class="mono">Drag objects directly</span></div>
+    <div class="v-splitter" id="spl-left" title="Drag to resize sidebar"></div>
+
+    <div class="viewports" id="viewports">
+      <div class="vp-card" id="card-2d" style="flex: 0.5;">
+        <div class="vp-hdr"><span>2D TOP-DOWN (RIGHT-CLICK MENU)</span><span id="cursor-readout" class="mono">Drag objects or Del</span></div>
         <canvas id="c2d"></canvas>
       </div>
-      <div class="vp-card" id="card-3d">
-        <div class="vp-hdr"><span>3D PERSPECTIVE (DRAG TO ORBIT)</span><span class="mono" id="cam-readout"></span></div>
+      <div class="v-splitter" id="spl-mid" title="Drag to resize 2D / 3D split"></div>
+      <div class="vp-card" id="card-3d" style="flex: 0.5;">
+        <div class="vp-hdr"><span>3D PERSPECTIVE (DRAG TO ORBIT)</span><span class="mono" id="cam-readout">Scroll to zoom</span></div>
         <canvas id="c3d"></canvas>
       </div>
     </div>
   </div>
 
-  <div class="footer">
-    <div class="metrics" id="metrics-bar">Loading Blood WASM kernel...</div>
+  <div class="h-splitter" id="spl-footer" title="Drag to resize telemetry bar"></div>
+  <div class="footer" id="footer">
+    <div class="metrics" id="metrics-bar">Loading Talon WASM kernel...</div>
     <input type="range" id="scrubber" min="0" max="1" value="0" />
   </div>
+
+  <div id="ctx-menu"></div>
 
   <script>
     const enc = new TextEncoder();
@@ -186,18 +271,35 @@
     const OUT_CAP = 1572864;
 
     let scenarios = [];
-    let activeIdx = 0;
     let scenario = null;
+    let undoStack = [];
     let simOut = null;
+    let simTimer = null;
     let previewPaths = [];
     let frameIdx = 0;
     let playing = false;
+    let playSpeed = 1.0;
     let tool = "select";
     let viewMode = "split";
     let selectedObs = -1;
+    let selectedWp = -1;
     let dragTarget = null;
     let cam = { yaw: 0.75, pitch: 0.58, dist: 24, tx: 10, ty: 8, tz: 1.5 };
     let drag3d = null;
+
+    function pushUndo() {
+      if (!scenario) return;
+      if (undoStack.length >= 30) undoStack.shift();
+      undoStack.push(JSON.stringify(scenario));
+    }
+
+    function undoLast() {
+      if (undoStack.length === 0) return;
+      scenario = JSON.parse(undoStack.pop());
+      selectedObs = -1;
+      selectedWp = -1;
+      refreshNowAndScheduleSim();
+    }
 
     function callWithStr(fnName, strArg, extraArg) {
       const mem = new Uint8Array(wasm.memory.buffer);
@@ -225,6 +327,18 @@
       scEl.value = frameIdx;
       updateMetrics();
       renderSidebarLists();
+    }
+
+    function refreshNowAndScheduleSim() {
+      updatePreviewOnly();
+      renderSidebarLists();
+      if (viewMode !== "3d") draw2D();
+      if (viewMode !== "2d") draw3D();
+      if (simTimer) clearTimeout(simTimer);
+      simTimer = setTimeout(() => {
+        simTimer = null;
+        runSimulation();
+      }, 0);
     }
 
     function updatePreviewOnly() {
@@ -280,9 +394,17 @@
 
       scenario.room.obstacles.forEach((obs, i) => {
         const sel = i === selectedObs;
-        ctx.fillStyle = obs.known_at_start ? "rgba(56, 75, 107, 0.78)" : "rgba(184, 115, 31, 0.68)";
-        ctx.strokeStyle = sel ? "#24d1ed" : (obs.known_at_start ? "#6b7d99" : "#f5ad29");
-        ctx.lineWidth = sel ? 2.5 : 1.2;
+        const kind = obs.kind || "Generic";
+        let fill = obs.known_at_start ? "rgba(56, 75, 107, 0.78)" : "rgba(184, 115, 31, 0.68)";
+        let stroke = sel ? "#24d1ed" : (obs.known_at_start ? "#6b7d99" : "#f5ad29");
+        if (kind === "Human") { fill = "rgba(240, 166, 46, 0.85)"; stroke = sel ? "#24d1ed" : "#ffd27d"; }
+        else if (kind === "Car") { fill = "rgba(56, 78, 112, 0.92)"; stroke = sel ? "#24d1ed" : "#9db4d4"; }
+        else if (kind === "SpeedLimitZone") { fill = "rgba(245, 173, 41, 0.16)"; stroke = sel ? "#24d1ed" : "#f5ad29"; }
+        else if (kind === "NoFlyZone") { fill = "rgba(230, 56, 89, 0.22)"; stroke = sel ? "#24d1ed" : "#f25266"; }
+
+        ctx.fillStyle = fill;
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = sel ? 2.5 : 1.3;
         if (obs.shape.Box) {
           const bw = obs.shape.Box.width, bd = obs.shape.Box.depth;
           const [sx, sy] = tf.toScreen(obs.x - bw / 2, obs.y + bd / 2);
@@ -316,7 +438,7 @@
       }
       ctx.setLineDash([]);
 
-      // Trail & agents at frameIdx
+      // Trail & agents
       if (simOut && simOut.frames.length > 0) {
         const fr = simOut.frames[Math.min(frameIdx, simOut.frames.length - 1)];
         ctx.strokeStyle = "#2edb8a";
@@ -345,21 +467,33 @@
         });
       }
 
-      // Start, goal, waypoints
-      scenario.agents.forEach((ag) => {
+      // Start, Goal, and Numbered Waypoints
+      ctx.font = "bold 11px ui-monospace, monospace";
+      scenario.agents.forEach((ag, ai) => {
         const [sx, sy] = tf.toScreen(ag.start.x, ag.start.y);
         const [gx, gy] = tf.toScreen(ag.goal.x, ag.goal.y);
         ctx.strokeStyle = "#24d1ed"; ctx.lineWidth = 2;
         ctx.beginPath(); ctx.arc(sx, sy, 6, 0, Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = "#24d1ed";
+        ctx.fillText("S", sx + 8, sy - 6);
+
         ctx.fillStyle = "#2edb8a";
         ctx.beginPath(); ctx.arc(gx, gy, 5.5, 0, Math.PI * 2); ctx.fill();
-        for (const wp of ag.waypoints) {
+        ctx.fillText("G", gx + 8, gy - 6);
+
+        ag.waypoints.forEach((wp, wi) => {
           const [wx, wy] = tf.toScreen(wp.x, wp.y);
-          ctx.strokeStyle = "#f5ad29"; ctx.lineWidth = 2;
+          const isSel = ai === 0 && wi === selectedWp;
+          ctx.strokeStyle = isSel ? "#24d1ed" : "#f5ad29";
+          ctx.lineWidth = isSel ? 2.6 : 2.0;
+          const r = isSel ? 7.5 : 6;
           ctx.beginPath();
-          ctx.moveTo(wx, wy - 6); ctx.lineTo(wx + 6, wy); ctx.lineTo(wx, wy + 6); ctx.lineTo(wx - 6, wy); ctx.closePath();
+          ctx.moveTo(wx, wy - r); ctx.lineTo(wx + r, wy); ctx.lineTo(wx, wy + r); ctx.lineTo(wx - r, wy); ctx.closePath();
+          if (isSel) { ctx.fillStyle = "rgba(36, 209, 237, 0.25)"; ctx.fill(); }
           ctx.stroke();
-        }
+          ctx.fillStyle = isSel ? "#24d1ed" : "#f5ad29";
+          ctx.fillText(`W${wi + 1}`, wx + 9, wy - 5);
+        });
       });
     }
 
@@ -372,7 +506,7 @@
       const fx = cam.tx - ex, fy = cam.ty - ey, fz = cam.tz - ez;
       const fl = Math.hypot(fx, fy, fz);
       const ux = fx / fl, uy = fy / fl, uz = fz / fl;
-      let rx = uy * 1 - uz * 0, ry = uz * 0 - ux * 1, rz = ux * 0 - uy * 0;
+      let rx = uy * 1 - uz * 0, ry = uz * 0 - ux * 1, rz = 0;
       const rl = Math.hypot(rx, ry, rz) || 1;
       rx /= rl; ry /= rl; rz /= rl;
       const vx = ry * uz - rz * uy, vy = rz * ux - rx * uz, vz = rx * uy - ry * ux;
@@ -389,6 +523,90 @@
       const pa = project3D(a, w, h), pb = project3D(b, w, h);
       if (!pa || !pb) return;
       ctx.beginPath(); ctx.moveTo(pa[0], pa[1]); ctx.lineTo(pb[0], pb[1]); ctx.stroke();
+    }
+
+    function quad3D(ctx, a, b, c, d, w, h, fill) {
+      const pa = project3D(a, w, h), pb = project3D(b, w, h), pc = project3D(c, w, h), pd = project3D(d, w, h);
+      if (!pa || !pb || !pc || !pd) return;
+      ctx.fillStyle = fill;
+      ctx.beginPath();
+      ctx.moveTo(pa[0], pa[1]); ctx.lineTo(pb[0], pb[1]); ctx.lineTo(pc[0], pc[1]); ctx.lineTo(pd[0], pd[1]);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    function drawBox3D(ctx, cx, cy, z0, z1, bw, bd, w, h, fill, stroke) {
+      const hw = bw / 2, hd = bd / 2;
+      const b0 = { x: cx - hw, y: cy - hd, z: z0 }, b1 = { x: cx + hw, y: cy - hd, z: z0 };
+      const b2 = { x: cx + hw, y: cy + hd, z: z0 }, b3 = { x: cx - hw, y: cy + hd, z: z0 };
+      const t0 = { x: cx - hw, y: cy - hd, z: z1 }, t1 = { x: cx + hw, y: cy - hd, z: z1 };
+      const t2 = { x: cx + hw, y: cy + hd, z: z1 }, t3 = { x: cx - hw, y: cy + hd, z: z1 };
+      quad3D(ctx, b0, b1, t1, t0, w, h, fill);
+      quad3D(ctx, b1, b2, t2, t1, w, h, fill);
+      quad3D(ctx, b2, b3, t3, t2, w, h, fill);
+      quad3D(ctx, b3, b0, t0, t3, w, h, fill);
+      quad3D(ctx, t0, t1, t2, t3, w, h, fill);
+      ctx.strokeStyle = stroke;
+      [[b0,b1],[b1,b2],[b2,b3],[b3,b0],[t0,t1],[t1,t2],[t2,t3],[t3,t0],[b0,t0],[b1,t1],[b2,t2],[b3,t3]].forEach(([p,q]) => line3D(ctx, p, q, w, h));
+    }
+
+    function drawCylinder3D(ctx, cx, cy, z0, z1, r, w, h, fill, stroke) {
+      const segs = 12;
+      const bot = [], top = [];
+      for (let k = 0; k < segs; k++) {
+        const a = (k / segs) * Math.PI * 2;
+        const px = cx + r * Math.cos(a), py = cy + r * Math.sin(a);
+        bot.push({ x: px, y: py, z: z0 });
+        top.push({ x: px, y: py, z: z1 });
+      }
+      for (let k = 0; k < segs; k++) {
+        const n = (k + 1) % segs;
+        quad3D(ctx, bot[k], bot[n], top[n], top[k], w, h, fill);
+      }
+      ctx.fillStyle = fill;
+      const topPts = top.map((p) => project3D(p, w, h)).filter(Boolean);
+      if (topPts.length === segs) {
+        ctx.beginPath();
+        topPts.forEach((pt, idx) => idx === 0 ? ctx.moveTo(pt[0], pt[1]) : ctx.lineTo(pt[0], pt[1]));
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.strokeStyle = stroke;
+      for (let k = 0; k < segs; k++) {
+        const n = (k + 1) % segs;
+        line3D(ctx, bot[k], bot[n], w, h);
+        line3D(ctx, top[k], top[n], w, h);
+        if (k % 2 === 0) line3D(ctx, bot[k], top[k], w, h);
+      }
+    }
+
+    function drawSphere3D(ctx, cx, cy, cz, r, w, h, fill, stroke) {
+      const center2 = project3D({ x: cx, y: cy, z: cz }, w, h);
+      const edge2 = project3D({ x: cx + r, y: cy, z: cz }, w, h);
+      if (center2 && edge2) {
+        const rPx = Math.max(4, Math.hypot(edge2[0] - center2[0], edge2[1] - center2[1]));
+        ctx.fillStyle = fill;
+        ctx.beginPath(); ctx.arc(center2[0], center2[1], rPx, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.strokeStyle = stroke;
+      const segs = 16;
+      const lats = [0, 0.7, -0.7];
+      for (const lat of lats) {
+        const rl = r * Math.cos(lat);
+        const zl = cz + r * Math.sin(lat);
+        for (let k = 0; k < segs; k++) {
+          const a0 = (k / segs) * Math.PI * 2, a1 = ((k + 1) / segs) * Math.PI * 2;
+          line3D(ctx, { x: cx + rl * Math.cos(a0), y: cy + rl * Math.sin(a0), z: zl },
+                      { x: cx + rl * Math.cos(a1), y: cy + rl * Math.sin(a1), z: zl }, w, h);
+        }
+      }
+      for (let k = 0; k < segs; k++) {
+        const a0 = (k / segs) * Math.PI * 2, a1 = ((k + 1) / segs) * Math.PI * 2;
+        line3D(ctx, { x: cx + r * Math.cos(a0), y: cy, z: cz + r * Math.sin(a0) },
+                    { x: cx + r * Math.cos(a1), y: cy, z: cz + r * Math.sin(a1) }, w, h);
+        line3D(ctx, { x: cx, y: cy + r * Math.cos(a0), z: cz + r * Math.sin(a0) },
+                    { x: cx, y: cy + r * Math.cos(a1), z: cz + r * Math.sin(a1) }, w, h);
+      }
     }
 
     function draw3D() {
@@ -417,27 +635,45 @@
       });
 
       scenario.room.obstacles.forEach((obs, idx) => {
-        ctx.strokeStyle = idx === selectedObs ? "#24d1ed" : (obs.known_at_start ? "#8fa1ba" : "#f5ad29");
-        ctx.lineWidth = idx === selectedObs ? 2 : 1.2;
+        const sel = idx === selectedObs;
+        const kind = obs.kind || "Generic";
+        const stroke = sel ? "#24d1ed" : (kind === "NoFlyZone" ? "#f25266" : (!obs.known_at_start || kind === "Human" || kind === "SpeedLimitZone" ? "#f5ad29" : "#8fa1ba"));
+        ctx.lineWidth = sel ? 2.0 : 1.2;
         const z0 = obs.z_base, z1 = obs.z_base + obs.height;
-        if (obs.shape.Box) {
-          const hw = obs.shape.Box.width / 2, hd = obs.shape.Box.depth / 2;
-          const pts = [[obs.x - hw, obs.y - hd], [obs.x + hw, obs.y - hd], [obs.x + hw, obs.y + hd], [obs.x - hw, obs.y + hd]];
-          pts.forEach((c, i) => {
-            const n = pts[(i + 1) % 4];
-            line3D(ctx, { x: c[0], y: c[1], z: z0 }, { x: n[0], y: n[1], z: z0 }, w, h);
-            line3D(ctx, { x: c[0], y: c[1], z: z1 }, { x: n[0], y: n[1], z: z1 }, w, h);
-            line3D(ctx, { x: c[0], y: c[1], z: z0 }, { x: c[0], y: c[1], z: z1 }, w, h);
-          });
-        } else {
-          const r = obs.shape.Cylinder ? obs.shape.Cylinder.radius : obs.shape.KeepOutSphere.radius;
-          const cz = obs.shape.KeepOutSphere ? z0 + obs.height / 2 : z1;
-          for (let k = 0; k < 12; k++) {
-            const a0 = (k / 12) * Math.PI * 2, a1 = ((k + 1) / 12) * Math.PI * 2;
-            line3D(ctx, { x: obs.x + r * Math.cos(a0), y: obs.y + r * Math.sin(a0), z: cz },
-                        { x: obs.x + r * Math.cos(a1), y: obs.y + r * Math.sin(a1), z: cz }, w, h);
-          }
+
+        if (kind === "Human") {
+          const r = obs.shape.Cylinder ? obs.shape.Cylinder.radius : 0.4;
+          drawCylinder3D(ctx, obs.x, obs.y, z0, z1 - 0.35, r, w, h, "rgba(245, 173, 41, 0.32)", stroke);
+          drawSphere3D(ctx, obs.x, obs.y, z1 - 0.15, 0.22, w, h, "rgba(245, 173, 41, 0.45)", stroke);
+        } else if (kind === "Car" && obs.shape.Box) {
+          drawBox3D(ctx, obs.x, obs.y, z0, z0 + obs.height * 0.55, obs.shape.Box.width, obs.shape.Box.depth, w, h, "rgba(58, 82, 118, 0.42)", stroke);
+          drawBox3D(ctx, obs.x, obs.y, z0 + obs.height * 0.55, z1, obs.shape.Box.width * 0.55, obs.shape.Box.depth * 0.85, w, h, "rgba(36, 209, 237, 0.20)", stroke);
+        } else if (obs.shape.Box) {
+          const fill = kind === "SpeedLimitZone" ? "rgba(245, 173, 41, 0.10)" : (obs.known_at_start ? "rgba(58, 82, 118, 0.26)" : "rgba(184, 115, 31, 0.28)");
+          drawBox3D(ctx, obs.x, obs.y, z0, z1, obs.shape.Box.width, obs.shape.Box.depth, w, h, fill, stroke);
+        } else if (obs.shape.Cylinder) {
+          const fill = kind === "NoFlyZone" ? "rgba(230, 56, 89, 0.18)" : "rgba(58, 82, 118, 0.26)";
+          drawCylinder3D(ctx, obs.x, obs.y, z0, z1, obs.shape.Cylinder.radius, w, h, fill, stroke);
+        } else if (obs.shape.KeepOutSphere) {
+          const r = obs.shape.KeepOutSphere.radius;
+          const cz = z0 + obs.height * 0.5;
+          drawSphere3D(ctx, obs.x, obs.y, cz, r, w, h, "rgba(230, 56, 89, 0.24)", sel ? "#24d1ed" : "#f25266");
         }
+      });
+
+      // 3D waypoints
+      scenario.agents.forEach((ag) => {
+        ag.waypoints.forEach((wp) => {
+          if (wp.z > 0.05) {
+            ctx.strokeStyle = "rgba(245, 173, 41, 0.45)"; ctx.lineWidth = 1.2;
+            line3D(ctx, { x: wp.x, y: wp.y, z: 0 }, wp, w, h);
+          }
+          const sp = project3D(wp, w, h);
+          if (sp) {
+            ctx.strokeStyle = "#f5ad29"; ctx.lineWidth = 2;
+            ctx.beginPath(); ctx.arc(sp[0], sp[1], 5, 0, Math.PI * 2); ctx.stroke();
+          }
+        });
       });
 
       ctx.strokeStyle = "#24d1ed"; ctx.lineWidth = 1.6;
@@ -472,6 +708,7 @@
       const r = simOut.report;
       const fr = simOut.frames[Math.min(frameIdx, simOut.frames.length - 1)];
       const tCur = fr ? fr.t.toFixed(1) : r.total_time.toFixed(1);
+      const batTxt = r.agents[0] ? `<span><b>Bat</b>=${r.agents[0].battery_pct.toFixed(1)}%</span>` : "";
       document.getElementById("metrics-bar").innerHTML =
         `<span><b>t</b>=${tCur}s / ${r.total_time.toFixed(1)}s</span>` +
         `<span><b>Goals</b>=${r.all_goals_reached}</span>` +
@@ -479,37 +716,118 @@
         `<span><b>MinClear</b>=${r.min_clearance.toFixed(2)}m</span>` +
         `<span><b>Collisions</b>=${r.total_collisions}</span>` +
         `<span><b>Replans</b>=${r.total_replans}</span>` +
-        `<span><b>Effort</b>=${r.total_control_effort.toFixed(2)}</span>`;
+        batTxt;
+    }
+
+    function makeStepper(lbl, val, onDec, onInc) {
+      const row = document.createElement("div");
+      row.className = "step-row";
+      row.innerHTML = `<span class="lbl">${lbl}</span>`;
+      const btns = document.createElement("div");
+      btns.className = "step-btns";
+      const d = document.createElement("button"); d.textContent = "-"; d.onclick = onDec;
+      const v = document.createElement("span"); v.className = "mono"; v.textContent = val;
+      const i = document.createElement("button"); i.textContent = "+"; i.onclick = onInc;
+      btns.appendChild(d); btns.appendChild(v); btns.appendChild(i);
+      row.appendChild(btns);
+      return row;
     }
 
     function renderSidebarLists() {
-      const wpDiv = document.getElementById("wp-list");
-      wpDiv.innerHTML = "";
+      const agDiv = document.getElementById("agent-controls");
+      agDiv.innerHTML = "";
       if (scenario.agents[0]) {
-        scenario.agents[0].waypoints.forEach((wp, wi) => {
+        const ag = scenario.agents[0];
+        const kindBtn = document.createElement("button");
+        kindBtn.textContent = ag.kind === "AerialQuadrotor" ? "Type: Drone (Switch)" : "Type: Rover (Switch)";
+        kindBtn.className = "active";
+        kindBtn.onclick = () => {
+          pushUndo();
+          if (ag.kind === "GroundDiffDrive") {
+            ag.kind = "AerialQuadrotor"; ag.local_avoidance = "Reactive3D";
+            ag.start.z = 1.5; ag.goal.z = 2.0; ag.max_linear_speed = 3.0;
+          } else {
+            ag.kind = "GroundDiffDrive"; ag.local_avoidance = "Dwa";
+            ag.start.z = 0.0; ag.goal.z = 0.0; ag.max_linear_speed = 2.0;
+          }
+          refreshNowAndScheduleSim();
+        };
+        agDiv.appendChild(kindBtn);
+        agDiv.appendChild(makeStepper("Max Speed", `${ag.max_linear_speed.toFixed(1)} m/s`,
+          () => { pushUndo(); ag.max_linear_speed = Math.max(0.4, ag.max_linear_speed - 0.3); refreshNowAndScheduleSim(); },
+          () => { pushUndo(); ag.max_linear_speed = Math.min(8.0, ag.max_linear_speed + 0.3); refreshNowAndScheduleSim(); }
+        ));
+        if (ag.kind === "AerialQuadrotor") {
+          agDiv.appendChild(makeStepper("Max Climb", `${ag.max_vertical_speed.toFixed(1)} m/s`,
+            () => { pushUndo(); ag.max_vertical_speed = Math.max(0.4, ag.max_vertical_speed - 0.3); refreshNowAndScheduleSim(); },
+            () => { pushUndo(); ag.max_vertical_speed = Math.min(5.0, ag.max_vertical_speed + 0.3); refreshNowAndScheduleSim(); }
+          ));
+        } else {
+          agDiv.appendChild(makeStepper("Max Omega", `${ag.max_angular_speed.toFixed(1)} r/s`,
+            () => { pushUndo(); ag.max_angular_speed = Math.max(0.5, ag.max_angular_speed - 0.3); refreshNowAndScheduleSim(); },
+            () => { pushUndo(); ag.max_angular_speed = Math.min(6.0, ag.max_angular_speed + 0.3); refreshNowAndScheduleSim(); }
+          ));
+        }
+      }
+
+      const wpDiv = document.getElementById("wp-list");
+      const wpDet = document.getElementById("wp-detail");
+      wpDiv.innerHTML = "";
+      wpDet.innerHTML = "";
+      if (scenario.agents[0]) {
+        const wps = scenario.agents[0].waypoints;
+        if (selectedWp >= wps.length) selectedWp = wps.length - 1;
+        wps.forEach((wp, wi) => {
           const row = document.createElement("div");
           row.className = "row";
-          row.innerHTML = `<span class="mono">W${wi + 1} (${wp.x.toFixed(1)},${wp.y.toFixed(1)})</span>`;
-          const btn = document.createElement("button");
-          btn.textContent = "x";
-          btn.onclick = () => { scenario.agents[0].waypoints.splice(wi, 1); runSimulation(); };
-          row.appendChild(btn);
+          const selBtn = document.createElement("button");
+          selBtn.className = "mono" + (wi === selectedWp ? " active" : "");
+          selBtn.style.flex = "1";
+          selBtn.style.textAlign = "left";
+          selBtn.textContent = `W${wi + 1} (${wp.x.toFixed(1)}, ${wp.y.toFixed(1)}, z:${wp.z.toFixed(1)})`;
+          selBtn.onclick = () => { selectedWp = wi; selectedObs = -1; renderSidebarLists(); draw2D(); };
+          const delBtn = document.createElement("button");
+          delBtn.textContent = "x";
+          delBtn.onclick = () => { pushUndo(); wps.splice(wi, 1); selectedWp = -1; refreshNowAndScheduleSim(); };
+          row.appendChild(selBtn);
+          row.appendChild(delBtn);
           wpDiv.appendChild(row);
         });
+        if (selectedWp >= 0 && selectedWp < wps.length) {
+          const wp = wps[selectedWp];
+          const box = document.createElement("div");
+          box.className = "wp-detail";
+          box.appendChild(makeStepper(`W${selectedWp + 1} X`, `${wp.x.toFixed(2)}m`,
+            () => { pushUndo(); wp.x = Math.max(0.5, wp.x - 0.5); refreshNowAndScheduleSim(); },
+            () => { pushUndo(); wp.x = Math.min(scenario.room.width - 0.5, wp.x + 0.5); refreshNowAndScheduleSim(); }
+          ));
+          box.appendChild(makeStepper(`W${selectedWp + 1} Y`, `${wp.y.toFixed(2)}m`,
+            () => { pushUndo(); wp.y = Math.max(0.5, wp.y - 0.5); refreshNowAndScheduleSim(); },
+            () => { pushUndo(); wp.y = Math.min(scenario.room.depth - 0.5, wp.y + 0.5); refreshNowAndScheduleSim(); }
+          ));
+          box.appendChild(makeStepper(`W${selectedWp + 1} Z`, `${wp.z.toFixed(2)}m`,
+            () => { pushUndo(); wp.z = Math.max(0.0, wp.z - 0.3); refreshNowAndScheduleSim(); },
+            () => { pushUndo(); wp.z = Math.min(scenario.room.ceiling - 0.4, wp.z + 0.3); refreshNowAndScheduleSim(); }
+          ));
+          wpDet.appendChild(box);
+        }
       }
+
       const obsDiv = document.getElementById("obs-list");
       obsDiv.innerHTML = "";
       scenario.room.obstacles.forEach((obs, oi) => {
         const row = document.createElement("div");
         row.className = "row";
-        const kind = obs.shape.Box ? "Box" : (obs.shape.Cylinder ? "Cyl" : "Sph");
+        const kind = obs.kind && obs.kind !== "Generic" ? obs.kind : (obs.shape.Box ? "Box" : (obs.shape.Cylinder ? "Cyl" : "Sph"));
         const selBtn = document.createElement("button");
-        selBtn.textContent = `#${obs.id} ${kind}`;
+        selBtn.style.flex = "1";
+        selBtn.style.textAlign = "left";
+        selBtn.textContent = `#${obs.id} ${kind} (${obs.x.toFixed(1)},${obs.y.toFixed(1)})`;
         if (oi === selectedObs) selBtn.className = "active";
-        selBtn.onclick = () => { selectedObs = oi; renderSidebarLists(); };
+        selBtn.onclick = () => { selectedObs = oi; selectedWp = -1; renderSidebarLists(); draw2D(); draw3D(); };
         const delBtn = document.createElement("button");
         delBtn.textContent = "x";
-        delBtn.onclick = () => { scenario.room.obstacles.splice(oi, 1); selectedObs = -1; runSimulation(); };
+        delBtn.onclick = () => { pushUndo(); scenario.room.obstacles.splice(oi, 1); selectedObs = -1; refreshNowAndScheduleSim(); };
         row.appendChild(selBtn);
         row.appendChild(delBtn);
         obsDiv.appendChild(row);
@@ -518,55 +836,242 @@
 
     function setTool(t) {
       tool = t;
-      ["sel", "box", "cyl", "sph", "wp", "start", "goal"].forEach((k) => {
+      ["sel", "box", "cyl", "sph", "hum", "car", "wp", "start", "goal"].forEach((k) => {
         document.getElementById("tool-" + k).classList.remove("active");
       });
-      const map = { select: "sel", box: "box", cyl: "cyl", sph: "sph", wp: "wp", start: "start", goal: "goal" };
+      const map = { select: "sel", box: "box", cyl: "cyl", sph: "sph", hum: "hum", car: "car", wp: "wp", start: "start", goal: "goal" };
       document.getElementById("tool-" + map[t]).classList.add("active");
     }
 
+    function addObstacleAt(kindName, sx, sy) {
+      pushUndo();
+      const id = Date.now() % 100000;
+      if (kindName === "box") {
+        scenario.room.obstacles.push({ id, kind: "Generic", x: sx, y: sy, z_base: 0, height: 2.0, shape: { Box: { width: 1.6, depth: 1.6 } }, known_at_start: true, vx: 0, vy: 0, speed_limit: 0.8 });
+      } else if (kindName === "cyl") {
+        scenario.room.obstacles.push({ id, kind: "Generic", x: sx, y: sy, z_base: 0, height: 2.5, shape: { Cylinder: { radius: 0.8 } }, known_at_start: true, vx: 0, vy: 0, speed_limit: 0.8 });
+      } else if (kindName === "sph") {
+        scenario.room.obstacles.push({ id, kind: "NoFlyZone", x: sx, y: sy, z_base: 1.0, height: 2.2, shape: { KeepOutSphere: { radius: 1.1 } }, known_at_start: true, vx: 0, vy: 0, speed_limit: 0.8 });
+      } else if (kindName === "hum") {
+        scenario.room.obstacles.push({ id, kind: "Human", x: sx, y: sy, z_base: 0, height: 1.75, shape: { Cylinder: { radius: 0.4 } }, known_at_start: true, vx: 0, vy: 0.8, speed_limit: 0.8 });
+      } else if (kindName === "car") {
+        scenario.room.obstacles.push({ id, kind: "Car", x: sx, y: sy, z_base: 0, height: 1.5, shape: { Box: { width: 4.0, depth: 1.8 } }, known_at_start: true, vx: 0, vy: 0, speed_limit: 0.8 });
+      }
+      selectedObs = scenario.room.obstacles.length - 1;
+      selectedWp = -1;
+      setTool("select");
+      refreshNowAndScheduleSim();
+    }
+
+    function hideCtxMenu() {
+      document.getElementById("ctx-menu").style.display = "none";
+    }
+
+    function showCtxMenu(clientX, clientY, items) {
+      const menu = document.getElementById("ctx-menu");
+      menu.innerHTML = "";
+      items.forEach((it) => {
+        if (it === "---") {
+          const sep = document.createElement("div"); sep.className = "sep"; menu.appendChild(sep);
+        } else {
+          const b = document.createElement("button");
+          b.textContent = it.label;
+          b.onclick = () => { hideCtxMenu(); it.action(); };
+          menu.appendChild(b);
+        }
+      });
+      menu.style.left = Math.min(clientX, window.innerWidth - 190) + "px";
+      menu.style.top = Math.min(clientY, window.innerHeight - 260) + "px";
+      menu.style.display = "flex";
+    }
+
+    function hitTest2D(wx, wy) {
+      for (let wi = 0; wi < scenario.agents[0].waypoints.length; wi++) {
+        const wp = scenario.agents[0].waypoints[wi];
+        if (Math.hypot(wx - wp.x, wy - wp.y) < 0.75) return { type: "wp", wi };
+      }
+      if (Math.hypot(wx - scenario.agents[0].start.x, wy - scenario.agents[0].start.y) < 0.75) return { type: "start" };
+      if (Math.hypot(wx - scenario.agents[0].goal.x, wy - scenario.agents[0].goal.y) < 0.75) return { type: "goal" };
+      for (let i = scenario.room.obstacles.length - 1; i >= 0; i--) {
+        const o = scenario.room.obstacles[i];
+        const hitR = o.shape.Box ? Math.max(o.shape.Box.width, o.shape.Box.depth) * 0.55 : (o.shape.Cylinder ? o.shape.Cylinder.radius : o.shape.KeepOutSphere.radius);
+        if (Math.hypot(wx - o.x, wy - o.y) <= Math.max(0.8, hitR)) return { type: "obs", i };
+      }
+      return null;
+    }
+
+    function resizeObs(obs, delta) {
+      if (obs.shape.Box) {
+        obs.shape.Box.width = Math.max(0.4, Math.min(12.0, obs.shape.Box.width + delta));
+        obs.shape.Box.depth = Math.max(0.4, Math.min(12.0, obs.shape.Box.depth + delta));
+      } else if (obs.shape.Cylinder) {
+        obs.shape.Cylinder.radius = Math.max(0.3, Math.min(6.0, obs.shape.Cylinder.radius + delta * 0.5));
+      } else if (obs.shape.KeepOutSphere) {
+        obs.shape.KeepOutSphere.radius = Math.max(0.3, Math.min(6.0, obs.shape.KeepOutSphere.radius + delta * 0.5));
+      }
+    }
+
+    function setupSplitters() {
+      const splLeft = document.getElementById("spl-left");
+      const sidebar = document.getElementById("sidebar");
+      splLeft.addEventListener("pointerdown", (e) => {
+        const startX = e.clientX, startW = sidebar.getBoundingClientRect().width;
+        splLeft.classList.add("dragging");
+        const onMove = (ev) => { sidebar.style.width = Math.max(160, Math.min(420, startW + ev.clientX - startX)) + "px"; };
+        const onUp = () => { splLeft.classList.remove("dragging"); window.removeEventListener("pointermove", onMove); window.removeEventListener("pointerup", onUp); };
+        window.addEventListener("pointermove", onMove);
+        window.addEventListener("pointerup", onUp);
+      });
+
+      const splMid = document.getElementById("spl-mid");
+      const vps = document.getElementById("viewports");
+      const c2 = document.getElementById("card-2d");
+      const c3 = document.getElementById("card-3d");
+      splMid.addEventListener("pointerdown", (e) => {
+        const startX = e.clientX, totalW = vps.getBoundingClientRect().width;
+        const startR = c2.getBoundingClientRect().width / Math.max(totalW, 100);
+        splMid.classList.add("dragging");
+        const onMove = (ev) => {
+          const r = Math.max(0.2, Math.min(0.8, startR + (ev.clientX - startX) / Math.max(totalW, 100)));
+          c2.style.flex = r;
+          c3.style.flex = 1 - r;
+        };
+        const onUp = () => { splMid.classList.remove("dragging"); window.removeEventListener("pointermove", onMove); window.removeEventListener("pointerup", onUp); };
+        window.addEventListener("pointermove", onMove);
+        window.addEventListener("pointerup", onUp);
+      });
+
+      const splFoot = document.getElementById("spl-footer");
+      const footer = document.getElementById("footer");
+      splFoot.addEventListener("pointerdown", (e) => {
+        const startY = e.clientY, startH = footer.getBoundingClientRect().height;
+        splFoot.classList.add("dragging");
+        const onMove = (ev) => { footer.style.height = Math.max(52, Math.min(220, startH - (ev.clientY - startY))) + "px"; };
+        const onUp = () => { splFoot.classList.remove("dragging"); window.removeEventListener("pointermove", onMove); window.removeEventListener("pointerup", onUp); };
+        window.addEventListener("pointermove", onMove);
+        window.addEventListener("pointerup", onUp);
+      });
+    }
+
     function setupInteractions() {
+      setupSplitters();
       const c2d = document.getElementById("c2d");
+      window.addEventListener("pointerdown", (e) => {
+        if (!e.target.closest("#ctx-menu")) hideCtxMenu();
+      });
+
+      c2d.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        const rect = c2d.getBoundingClientRect();
+        const tf = fit2D(rect.width, rect.height);
+        const [wx, wy] = tf.toWorld(e.clientX - rect.left, e.clientY - rect.top);
+        const sx = Math.round(wx * 4) / 4, sy = Math.round(wy * 4) / 4;
+        const hit = hitTest2D(wx, wy);
+
+        if (hit && hit.type === "obs") {
+          selectedObs = hit.i; selectedWp = -1; renderSidebarLists(); draw2D(); draw3D();
+          const obs = scenario.room.obstacles[hit.i];
+          showCtxMenu(e.clientX, e.clientY, [
+            { label: "Resize +0.5m", action: () => { pushUndo(); resizeObs(obs, 0.5); refreshNowAndScheduleSim(); } },
+            { label: "Resize -0.5m", action: () => { pushUndo(); resizeObs(obs, -0.5); refreshNowAndScheduleSim(); } },
+            { label: "Height +0.5m", action: () => { pushUndo(); obs.height = Math.min(scenario.room.ceiling, obs.height + 0.5); refreshNowAndScheduleSim(); } },
+            { label: "Height -0.5m", action: () => { pushUndo(); obs.height = Math.max(0.4, obs.height - 0.5); refreshNowAndScheduleSim(); } },
+            "---",
+            { label: "Change to Box", action: () => { pushUndo(); obs.kind = "Generic"; obs.shape = { Box: { width: 1.6, depth: 1.6 } }; refreshNowAndScheduleSim(); } },
+            { label: "Change to Cylinder", action: () => { pushUndo(); obs.kind = "Generic"; obs.shape = { Cylinder: { radius: 0.8 } }; refreshNowAndScheduleSim(); } },
+            { label: "Change to KeepOut Sphere", action: () => { pushUndo(); obs.kind = "NoFlyZone"; obs.shape = { KeepOutSphere: { radius: 1.1 } }; refreshNowAndScheduleSim(); } },
+            { label: "Convert to Waypoint", action: () => {
+              pushUndo();
+              const z = scenario.agents[0].kind === "AerialQuadrotor" ? scenario.agents[0].goal.z : 0;
+              scenario.agents[0].waypoints.push({ x: obs.x, y: obs.y, z });
+              scenario.room.obstacles.splice(hit.i, 1);
+              selectedObs = -1;
+              selectedWp = scenario.agents[0].waypoints.length - 1;
+              refreshNowAndScheduleSim();
+            }},
+            "---",
+            { label: "Delete Obstacle (Del)", action: () => { pushUndo(); scenario.room.obstacles.splice(hit.i, 1); selectedObs = -1; refreshNowAndScheduleSim(); } },
+          ]);
+        } else if (hit && hit.type === "wp") {
+          selectedWp = hit.wi; selectedObs = -1; renderSidebarLists(); draw2D();
+          const wp = scenario.agents[0].waypoints[hit.wi];
+          showCtxMenu(e.clientX, e.clientY, [
+            { label: "Altitude Z +0.5m", action: () => { pushUndo(); wp.z = Math.min(scenario.room.ceiling - 0.4, wp.z + 0.5); refreshNowAndScheduleSim(); } },
+            { label: "Altitude Z -0.5m", action: () => { pushUndo(); wp.z = Math.max(0.0, wp.z - 0.5); refreshNowAndScheduleSim(); } },
+            { label: "Convert to Cylinder", action: () => {
+              pushUndo();
+              const ox = wp.x, oy = wp.y;
+              scenario.agents[0].waypoints.splice(hit.wi, 1);
+              selectedWp = -1;
+              addObstacleAt("cyl", ox, oy);
+            }},
+            "---",
+            { label: "Delete Waypoint (Del)", action: () => { pushUndo(); scenario.agents[0].waypoints.splice(hit.wi, 1); selectedWp = -1; refreshNowAndScheduleSim(); } },
+          ]);
+        } else {
+          showCtxMenu(e.clientX, e.clientY, [
+            { label: "+ Add Waypoint Here", action: () => {
+              pushUndo();
+              const z = scenario.agents[0].kind === "AerialQuadrotor" ? scenario.agents[0].goal.z : 0;
+              scenario.agents[0].waypoints.push({ x: sx, y: sy, z });
+              selectedWp = scenario.agents[0].waypoints.length - 1;
+              refreshNowAndScheduleSim();
+            }},
+            { label: "+ Add Box Here", action: () => addObstacleAt("box", sx, sy) },
+            { label: "+ Add Cylinder Here", action: () => addObstacleAt("cyl", sx, sy) },
+            { label: "+ Add KeepOut Sphere Here", action: () => addObstacleAt("sph", sx, sy) },
+            { label: "+ Add Human Here", action: () => addObstacleAt("hum", sx, sy) },
+            { label: "+ Add Car Here", action: () => addObstacleAt("car", sx, sy) },
+            "---",
+            { label: "Set Start Here", action: () => { pushUndo(); scenario.agents[0].start.x = sx; scenario.agents[0].start.y = sy; refreshNowAndScheduleSim(); } },
+            { label: "Set Goal Here", action: () => { pushUndo(); scenario.agents[0].goal.x = sx; scenario.agents[0].goal.y = sy; refreshNowAndScheduleSim(); } },
+          ]);
+        }
+      });
+
       c2d.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0) return;
         const rect = c2d.getBoundingClientRect();
         const tf = fit2D(rect.width, rect.height);
         const [wx, wy] = tf.toWorld(e.clientX - rect.left, e.clientY - rect.top);
         const sx = Math.round(wx * 4) / 4, sy = Math.round(wy * 4) / 4;
         if (tool === "select") {
-          dragTarget = null;
-          for (let wi = 0; wi < scenario.agents[0].waypoints.length; wi++) {
-            const wp = scenario.agents[0].waypoints[wi];
-            if (Math.hypot(wx - wp.x, wy - wp.y) < 0.75) { dragTarget = { type: "wp", wi }; break; }
+          dragTarget = hitTest2D(wx, wy);
+          if (dragTarget) {
+            pushUndo();
+            if (dragTarget.type === "obs") { selectedObs = dragTarget.i; selectedWp = -1; }
+            else if (dragTarget.type === "wp") { selectedWp = dragTarget.wi; selectedObs = -1; }
+            else { selectedObs = -1; selectedWp = -1; }
+            renderSidebarLists();
+            draw2D();
+            draw3D();
+          } else {
+            selectedObs = -1; selectedWp = -1;
+            renderSidebarLists(); draw2D();
           }
-          if (!dragTarget && Math.hypot(wx - scenario.agents[0].start.x, wy - scenario.agents[0].start.y) < 0.75) {
-            dragTarget = { type: "start" };
-          } else if (!dragTarget && Math.hypot(wx - scenario.agents[0].goal.x, wy - scenario.agents[0].goal.y) < 0.75) {
-            dragTarget = { type: "goal" };
-          } else if (!dragTarget) {
-            for (let i = scenario.room.obstacles.length - 1; i >= 0; i--) {
-              const o = scenario.room.obstacles[i];
-              if (Math.hypot(wx - o.x, wy - o.y) < 1.2) { selectedObs = i; dragTarget = { type: "obs", i }; break; }
-            }
-          }
-        } else {
-          if (tool === "box") {
-            scenario.room.obstacles.push({ id: Date.now() % 10000, x: sx, y: sy, z_base: 0, height: 2, shape: { Box: { width: 1.6, depth: 1.6 } }, known_at_start: true, vx: 0, vy: 0 });
-          } else if (tool === "cyl") {
-            scenario.room.obstacles.push({ id: Date.now() % 10000, x: sx, y: sy, z_base: 0, height: 2.5, shape: { Cylinder: { radius: 0.8 } }, known_at_start: true, vx: 0, vy: 0 });
-          } else if (tool === "sph") {
-            scenario.room.obstacles.push({ id: Date.now() % 10000, x: sx, y: sy, z_base: 1.0, height: 2.2, shape: { KeepOutSphere: { radius: 1.1 } }, known_at_start: true, vx: 0, vy: 0 });
-          } else if (tool === "wp") {
-            const z = scenario.agents[0].kind === "AerialQuadrotor" ? scenario.agents[0].goal.z : 0;
-            scenario.agents[0].waypoints.push({ x: sx, y: sy, z });
-          } else if (tool === "start") {
-            scenario.agents[0].start.x = sx; scenario.agents[0].start.y = sy;
-          } else if (tool === "goal") {
-            scenario.agents[0].goal.x = sx; scenario.agents[0].goal.y = sy;
-          }
+        } else if (tool === "wp") {
+          pushUndo();
+          const z = scenario.agents[0].kind === "AerialQuadrotor" ? scenario.agents[0].goal.z : 0;
+          scenario.agents[0].waypoints.push({ x: sx, y: sy, z });
+          selectedWp = scenario.agents[0].waypoints.length - 1;
+          selectedObs = -1;
           setTool("select");
-          runSimulation();
+          refreshNowAndScheduleSim();
+        } else if (tool === "start") {
+          pushUndo();
+          scenario.agents[0].start.x = sx; scenario.agents[0].start.y = sy;
+          setTool("select");
+          refreshNowAndScheduleSim();
+        } else if (tool === "goal") {
+          pushUndo();
+          scenario.agents[0].goal.x = sx; scenario.agents[0].goal.y = sy;
+          setTool("select");
+          refreshNowAndScheduleSim();
+        } else {
+          addObstacleAt(tool, sx, sy);
         }
       });
+
       c2d.addEventListener("pointermove", (e) => {
         const rect = c2d.getBoundingClientRect();
         const tf = fit2D(rect.width, rect.height);
@@ -586,10 +1091,36 @@
           scenario.agents[0].goal.x = sx; scenario.agents[0].goal.y = sy;
         }
         updatePreviewOnly();
+        renderSidebarLists();
       });
+
       window.addEventListener("pointerup", () => {
         if (dragTarget) { dragTarget = null; runSimulation(); }
         drag3d = null;
+      });
+
+      window.addEventListener("keydown", (e) => {
+        if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) return;
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+          e.preventDefault();
+          undoLast();
+        } else if (e.key === "Backspace" || e.key === "Delete") {
+          e.preventDefault();
+          if (selectedWp >= 0 && scenario.agents[0] && selectedWp < scenario.agents[0].waypoints.length) {
+            pushUndo();
+            scenario.agents[0].waypoints.splice(selectedWp, 1);
+            selectedWp = -1;
+            refreshNowAndScheduleSim();
+          } else if (selectedObs >= 0 && selectedObs < scenario.room.obstacles.length) {
+            pushUndo();
+            scenario.room.obstacles.splice(selectedObs, 1);
+            selectedObs = -1;
+            refreshNowAndScheduleSim();
+          }
+        } else if (e.key === "Escape") {
+          hideCtxMenu();
+          setTool("select");
+        }
       });
 
       const c3d = document.getElementById("c3d");
@@ -617,7 +1148,12 @@
         if (playing && simOut && frameIdx >= simOut.frames.length - 1) frameIdx = 0;
         document.getElementById("btn-play").textContent = playing ? "Pause" : "Play";
       };
-      document.getElementById("btn-reset").onclick = () => { playing = false; runSimulation(); };
+      document.getElementById("btn-reset").onclick = () => { playing = false; document.getElementById("btn-play").textContent = "Play"; runSimulation(); };
+      document.getElementById("btn-simspd").onclick = () => {
+        playSpeed = playSpeed < 0.8 ? 1.0 : (playSpeed < 1.5 ? 2.0 : (playSpeed < 3.0 ? 4.0 : 0.5));
+        document.getElementById("btn-simspd").textContent = playSpeed.toFixed(1) + "x";
+      };
+      document.getElementById("btn-undo").onclick = undoLast;
       document.getElementById("btn-batch").onclick = () => {
         const res = callWithStr("talon_web_batch", JSON.stringify(scenario), 10);
         if (res) {
@@ -625,10 +1161,12 @@
             `10 seeds: ${res.passed_runs}/10 pass | mean ${res.mean_time.toFixed(2)}s | worst clear ${res.worst_min_clearance.toFixed(2)}m | col ${res.total_collisions}`;
         }
       };
+
       const setView = (m) => {
         viewMode = m;
         document.getElementById("card-2d").style.display = m === "3d" ? "none" : "flex";
         document.getElementById("card-3d").style.display = m === "2d" ? "none" : "flex";
+        document.getElementById("spl-mid").style.display = m === "split" ? "block" : "none";
         ["2d", "3d", "split"].forEach((k) => document.getElementById("btn-" + k).classList.toggle("active", k === m));
       };
       document.getElementById("btn-2d").onclick = () => setView("2d");
@@ -639,11 +1177,14 @@
       document.getElementById("tool-box").onclick = () => setTool("box");
       document.getElementById("tool-cyl").onclick = () => setTool("cyl");
       document.getElementById("tool-sph").onclick = () => setTool("sph");
+      document.getElementById("tool-hum").onclick = () => setTool("hum");
+      document.getElementById("tool-car").onclick = () => setTool("car");
       document.getElementById("tool-wp").onclick = () => setTool("wp");
       document.getElementById("tool-start").onclick = () => setTool("start");
       document.getElementById("tool-goal").onclick = () => setTool("goal");
 
       const setPlanner = (kind, id) => {
+        pushUndo();
         scenario.agents.forEach((a) => a.global_planner = kind);
         ["pl-astar", "pl-theta", "pl-rrt"].forEach((k) => document.getElementById(k).classList.toggle("active", k === id));
         runSimulation();
@@ -655,7 +1196,8 @@
 
     function loop() {
       if (playing && simOut && simOut.frames.length > 0) {
-        frameIdx = Math.min(simOut.frames.length - 1, frameIdx + 1);
+        const stepInc = playSpeed >= 3.5 ? 4 : (playSpeed >= 1.8 ? 2 : 1);
+        frameIdx = Math.min(simOut.frames.length - 1, frameIdx + stepInc);
         document.getElementById("scrubber").value = frameIdx;
         updateMetrics();
         if (frameIdx >= simOut.frames.length - 1) {
@@ -688,11 +1230,12 @@
         b.textContent = sc.title.split(": ")[1] || sc.id;
         if (idx === 0) b.className = "active";
         b.onclick = () => {
-          activeIdx = idx;
           scenario = JSON.parse(JSON.stringify(scenarios[idx]));
+          undoStack = [];
           cam.tx = scenario.room.width * 0.5;
           cam.ty = scenario.room.depth * 0.5;
           selectedObs = -1;
+          selectedWp = -1;
           Array.from(scBar.querySelectorAll("button")).forEach((x, j) => x.classList.toggle("active", j === idx));
           runSimulation();
         };
