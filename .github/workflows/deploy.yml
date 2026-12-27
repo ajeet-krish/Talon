@@ -20,14 +20,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install system linker dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y lld
+
       - name: Install Blood toolchain
         run: |
           curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
           sh install.sh
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
-      - name: Check and test native Blood workspace
+      - name: Fetch, check, and test Blood workspace
         run: |
+          blood pkg update
+          blood pkg fetch
           blood check
           blood test
 
