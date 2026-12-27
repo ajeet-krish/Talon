@@ -18,6 +18,9 @@ pub struct AgentRuntime {
     pub replan_count: u64
     pub control_effort: f64
     pub in_collision_now: bool
+    pub ekf: EkfState
+    pub battery: BatteryState
+    pub rng: Rng
 }
 
 pub struct AgentSnapshot {
@@ -49,6 +52,9 @@ pub struct AgentMetrics {
     pub replan_count: u64
     pub control_effort: f64
     pub final_dist_to_goal: f64
+    pub battery_pct: f64
+    pub energy_wh: f64
+    pub max_ekf_error: f64
 }
 
 @derive(std.Json)
@@ -122,6 +128,9 @@ pub fn SimWorld.new(sc: Scenario) -> SimWorld {
             replan_count: 0u64,
             control_effort: 0.0,
             in_collision_now: init_clear <= 0.0,
+            ekf: EkfState.from_pose(ac.start),
+            battery: BatteryState.new(ac.kind),
+            rng: Rng.new(sc.sim.seed + ac.id * 31u64),
         })
     }
 
@@ -202,9 +211,14 @@ pub fn SimWorld.step(mut w: SimWorld) {
         }
         all_done = false
 
-        // 1. Onboard LiDAR perception
-        w.agents[i].last_scan = scan_lidar(w.room, w.agents[i].pose, w.agents[i].cfg)
-        let map_changed = w.agents[i].grid.update_from_scan(w.agents[i].last_scan)
+        // 1. Onboard LiDAR perception (gated by lidar_dropout fault)
+        let map_changed = if w.sim_cfg.faults.lidar_dropout {
+            w.agents[i].last_scan = LidarScan {}
+            false
+        } else {
+            w.agents[i].last_scan = scan_lidar(w.room, w.agents[i].pose, w.agents[i].cfg)
+            w.agents[i].grid.update_from_scan(w.agents[i].last_scan)
+        }
 
         // 2. Replan if map changed & path is now blocked (or no path yet)
         let need_replan = w.agents[i].global_path.len() < 2u64
@@ -253,6 +267,7 @@ pub fn SimWorld.step(mut w: SimWorld) {
 
         // 3. Local control + optional ORCA multi-agent separation + dynamics step
         let prev_pos = Pose.pos(w.agents[i].pose)
+        let speed_cap = active_speed_limit(w.room, prev_pos)
         let step_res = match w.agents[i].cfg.kind {
             .GroundDiffDrive => {
                 let (cmd, avoiding) = compute_dwa_command(
@@ -303,7 +318,12 @@ pub fn SimWorld.step(mut w: SimWorld) {
                 } else if w.agents[i].status != PlannerStatus.FailedBlocked {
                     w.agents[i].status = PlannerStatus.Following
                 }
-                step_ground(w.agents[i].pose, w.agents[i].vel, final_cmd, w.agents[i].cfg, w.sim_cfg)
+                let capped_cmd = if speed_cap is .Some(lim) {
+                    GroundCommand { v: std.f64.min(final_cmd.v, lim), omega: final_cmd.omega }
+                } else {
+                    final_cmd
+                }
+                step_ground(w.agents[i].pose, w.agents[i].vel, capped_cmd, w.agents[i].cfg, w.sim_cfg)
             },
             .AerialQuadrotor => {
                 let (cmd, avoiding) = compute_drone_reactive_command(
@@ -336,7 +356,17 @@ pub fn SimWorld.step(mut w: SimWorld) {
                 } else if w.agents[i].status != PlannerStatus.FailedBlocked {
                     w.agents[i].status = PlannerStatus.Following
                 }
-                step_drone(w.agents[i].pose, w.agents[i].vel, final_cmd, w.agents[i].cfg, w.sim_cfg, w.room.ceiling)
+                let capped_cmd = if speed_cap is .Some(lim) {
+                    let h = std.f64.sqrt(final_cmd.vx * final_cmd.vx + final_cmd.vy * final_cmd.vy)
+                    if h > lim && h > 1e-9 {
+                        DroneCommand { vx: final_cmd.vx * (lim / h), vy: final_cmd.vy * (lim / h), vz: final_cmd.vz, yaw_rate: final_cmd.yaw_rate }
+                    } else {
+                        final_cmd
+                    }
+                } else {
+                    final_cmd
+                }
+                step_drone(w.agents[i].pose, w.agents[i].vel, capped_cmd, w.agents[i].cfg, w.sim_cfg, w.room.ceiling)
             }
         }
 
@@ -346,6 +376,18 @@ pub fn SimWorld.step(mut w: SimWorld) {
         let new_pos = Pose.pos(w.agents[i].pose)
         w.agents[i].path_length = w.agents[i].path_length + Vec3.dist(prev_pos, new_pos)
         w.agents[i].actual_path.push(new_pos)
+        let p_copy = step_res.pose
+        let v_copy = step_res.vel
+        let k_copy = w.agents[i].cfg.kind
+        let s_copy = w.sim_cfg
+        let ekf_tmp = w.agents[i].ekf
+        let rng_tmp = w.agents[i].rng
+        step_ekf(mut ekf_tmp, p_copy, v_copy, s_copy, mut rng_tmp)
+        w.agents[i].ekf = ekf_tmp
+        w.agents[i].rng = rng_tmp
+        let bat_tmp = w.agents[i].battery
+        step_battery(mut bat_tmp, v_copy, k_copy, dt)
+        w.agents[i].battery = bat_tmp
 
         // 4. Clearance & collision check (walls/obstacles + other agents)
         let c = room_clearance(w.room, new_pos, w.agents[i].cfg.radius, w.agents[i].cfg.kind)
@@ -428,6 +470,9 @@ pub fn SimWorld.report(w: SimWorld) -> RunReport {
             replan_count: a.replan_count,
             control_effort: a.control_effort,
             final_dist_to_goal: agent_distance_to_goal(a.pose, a.cfg),
+            battery_pct: a.battery.pct,
+            energy_wh: a.battery.energy_used_wh,
+            max_ekf_error: a.ekf.max_error,
         })
     }
 

@@ -51,6 +51,9 @@ pub fn PerceivedGrid.new(room_width: f64, room_depth: f64, room_ceiling: f64, re
 }
 
 pub fn PerceivedGrid.stamp_obstacle(mut g: PerceivedGrid, obs: Obstacle) {
+    if obs.kind is .SpeedLimitZone {
+        return
+    }
     let top_z = obs.z_base + obs.height
     for iy in 0..g.ny {
         let cy = (iy.to_f64() + 0.5) * g.resolution

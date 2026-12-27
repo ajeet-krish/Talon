@@ -85,4 +85,13 @@ test "workbench multi-agent authoring, resizable panels, replay scrub, and 3d or
     update_app_state(mut s, Msg.Drag3D { kind: .End, dx: 40.0, dy: 10.0 })
     assert yaw_once != start_yaw
     assert abs_f64((yaw_once - yaw_twice).to_f64()) < 1e-6
+
+    // Phase 4: Human/Car placement + Fault injection + In-App Monte Carlo
+    update_app_state(mut s, Msg.SetTool { tool: .AddHuman })
+    update_app_state(mut s, Msg.Drag2D { kind: .Start, lx: 150.0, ly: 150.0, w: 600.0, h: 400.0 })
+    assert s.tool is .SelectMove
+    update_app_state(mut s, Msg.ToggleGpsDropout)
+    assert s.scenario.sim.faults.gps_dropout
+    update_app_state(mut s, Msg.RunInAppBatch)
+    assert s.batch_summary is .Some(_)
 }

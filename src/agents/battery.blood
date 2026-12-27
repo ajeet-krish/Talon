@@ -1,0 +1,44 @@
+namespace talon
+
+@derive(Copy, Eq)
+pub struct BatteryState {
+    pub capacity_wh: f64 = 45.0
+    pub remaining_wh: f64 = 45.0
+    pub pct: f64 = 100.0
+    pub power_w: f64 = 0.0
+    pub energy_used_wh: f64 = 0.0
+    pub low_battery_rtl: bool = false
+}
+
+pub fn BatteryState.new(kind: AgentKind) -> BatteryState {
+    let cap = match kind {
+        .GroundDiffDrive => 60.0,
+        .AerialQuadrotor => 45.0,
+    }
+    BatteryState {
+        capacity_wh: cap,
+        remaining_wh: cap,
+        pct: 100.0,
+        power_w: 0.0,
+        energy_used_wh: 0.0,
+        low_battery_rtl: false,
+    }
+}
+
+pub fn step_battery(mut bat: BatteryState, vel: Velocity, kind: AgentKind, dt: f64) {
+    let spd = Velocity.speed_3d(vel)
+    let p_w = match kind {
+        .GroundDiffDrive => 22.0 + 18.0 * spd + 5.0 * abs_f64(vel.omega_z),
+        .AerialQuadrotor => 115.0 + 14.0 * spd * spd + 20.0 * abs_f64(vel.vz),
+    }
+    let d_wh = p_w * (dt / 3600.0)
+    bat.power_w = p_w
+    bat.energy_used_wh = bat.energy_used_wh + d_wh
+    bat.remaining_wh = std.f64.max(0.0, bat.remaining_wh - d_wh)
+    bat.pct = if bat.capacity_wh > 1e-6 {
+        (bat.remaining_wh / bat.capacity_wh) * 100.0
+    } else {
+        0.0
+    }
+    bat.low_battery_rtl = bat.pct < 20.0
+}

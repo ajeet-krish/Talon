@@ -13,6 +13,8 @@ pub enum EditTool {
     AddBox,
     AddCylinder,
     AddKeepOut,
+    AddHuman,
+    AddCar,
     AddWaypoint,
     SetStart,
     SetGoal,
@@ -66,6 +68,12 @@ pub enum Msg {
     CycleAbPlannerB,
     ToggleLidar,
     ToggleInflation,
+    ToggleCostmap,
+    ToggleGpsDropout,
+    ToggleLidarDropout,
+    TuneMotorDegrad { delta: f64 },
+    TuneWindGust { delta: f64 },
+    RunInAppBatch,
     ToggleDrawer,
     Zoom3D { delta: f32 },
     ResetCamera3D,
@@ -129,6 +137,8 @@ pub struct AppState {
     pub ab_planner_b: GlobalPlannerKind
     pub show_lidar: bool
     pub show_inflation: bool
+    pub show_costmap: bool
+    pub batch_summary: Option<BatchSummary>
     pub drawer_open: bool
     pub camera: Camera3D
     pub next_obs_id: u64
@@ -192,6 +202,8 @@ pub fn AppState.new() -> AppState {
         ab_planner_b: .AStar,
         show_lidar: true,
         show_inflation: true,
+        show_costmap: false,
+        batch_summary: .None,
         drawer_open: true,
         camera: Camera3D {},
         next_obs_id: max_id,
@@ -509,6 +521,26 @@ pub fn update_app_state(mut s: AppState, move msg: Msg) {
         },
         .ToggleLidar => s.show_lidar = !s.show_lidar,
         .ToggleInflation => s.show_inflation = !s.show_inflation,
+        .ToggleCostmap => s.show_costmap = !s.show_costmap,
+        .ToggleGpsDropout => {
+            s.scenario.sim.faults.gps_dropout = !s.scenario.sim.faults.gps_dropout
+            s.world.sim_cfg.faults.gps_dropout = s.scenario.sim.faults.gps_dropout
+        },
+        .ToggleLidarDropout => {
+            s.scenario.sim.faults.lidar_dropout = !s.scenario.sim.faults.lidar_dropout
+            s.world.sim_cfg.faults.lidar_dropout = s.scenario.sim.faults.lidar_dropout
+        },
+        .TuneMotorDegrad { delta } => {
+            s.scenario.sim.faults.motor_degradation = std.f64.clamp(s.scenario.sim.faults.motor_degradation + delta, 0.0, 0.75)
+            s.world.sim_cfg.faults.motor_degradation = s.scenario.sim.faults.motor_degradation
+        },
+        .TuneWindGust { delta } => {
+            s.scenario.sim.faults.wind_gust_amp = std.f64.clamp(s.scenario.sim.faults.wind_gust_amp + delta, 0.0, 5.0)
+            s.world.sim_cfg.faults.wind_gust_amp = s.scenario.sim.faults.wind_gust_amp
+        },
+        .RunInAppBatch => {
+            s.batch_summary = .Some(run_monte_carlo(s.scenario, 10u64))
+        },
         .ToggleDrawer => s.drawer_open = !s.drawer_open,
         .Zoom3D { delta } => {
             s.camera.distance = std.f32.clamp(s.camera.distance + delta, 6.0, 60.0)
@@ -613,11 +645,66 @@ pub fn update_app_state(mut s: AppState, move msg: Msg) {
                             s.next_obs_id = s.next_obs_id + 1u64
                             s.scenario.room.obstacles.push(Obstacle {
                                 id,
+                                kind: .NoFlyZone,
                                 x: snap_x,
                                 y: snap_y,
                                 z_base: 1.0,
                                 height: 2.2,
                                 shape: .KeepOutSphere { radius: 1.1 },
+                                known_at_start: true,
+                            })
+                            let new_idx = s.scenario.room.obstacles.len() - 1u64
+                            s.selected_obstacle_idx = .Some(new_idx)
+                            s.selected_waypoint_idx = .None
+                            s.drag_target = .ObstacleBody { idx: new_idx }
+                            s.inspector_tab = .ScenarioTab
+                            s.tool = .SelectMove
+                            if s.playing {
+                                s.world.room.obstacles.push(s.scenario.room.obstacles[new_idx])
+                            } else {
+                                s.replan_preview()
+                            }
+                        },
+                        .AddHuman => {
+                            s.push_undo()
+                            let id = s.next_obs_id
+                            s.next_obs_id = s.next_obs_id + 1u64
+                            s.scenario.room.obstacles.push(Obstacle {
+                                id,
+                                kind: .Human,
+                                x: snap_x,
+                                y: snap_y,
+                                z_base: 0.0,
+                                height: 1.75,
+                                shape: .Cylinder { radius: 0.4 },
+                                known_at_start: true,
+                                vx: 0.0,
+                                vy: 0.8,
+                            })
+                            let new_idx = s.scenario.room.obstacles.len() - 1u64
+                            s.selected_obstacle_idx = .Some(new_idx)
+                            s.selected_waypoint_idx = .None
+                            s.drag_target = .ObstacleBody { idx: new_idx }
+                            s.inspector_tab = .ScenarioTab
+                            s.tool = .SelectMove
+                            if s.playing {
+                                s.world.room.obstacles.push(s.scenario.room.obstacles[new_idx])
+                            } else {
+                                s.replan_preview()
+                            }
+                        },
+                        .AddCar => {
+                            s.push_undo()
+                            let id = s.next_obs_id
+                            s.next_obs_id = s.next_obs_id + 1u64
+                            s.scenario.room.obstacles.push(Obstacle {
+                                id,
+                                kind: .Car,
+                                x: snap_x,
+                                y: snap_y,
+                                z_base: 0.0,
+                                height: 1.5,
+                                shape: .Box { width: 4.0, depth: 1.8 },
                                 known_at_start: true,
                             })
                             let new_idx = s.scenario.room.obstacles.len() - 1u64
@@ -1152,8 +1239,8 @@ fn draw_workbench(s: AppState, mut v: ui.View<Msg>) {
         // 1. TOP TOOLBAR
         v.row("topbar", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, justify: .SpaceBetween, style: p_st }) { mut v =>
             v.row("tb_left", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
-                let sc_names: [str; 6] = ["Empty", "Narrow", "Overflight", "KeepOut", "Replan", "Multi"]
-                for i in 0..6u64 {
+                let sc_names: [str; 7] = ["Empty", "Narrow", "Overflight", "KeepOut", "Replan", "Multi", "Urban"]
+                for i in 0..7u64 {
                     let st = btn_style(mut v, s.scenario_idx == i)
                     v.button_styled("sc_${i}", sc_names[i], st, Msg.SelectScenario { idx: i })
                 }
@@ -1183,6 +1270,7 @@ fn draw_workbench(s: AppState, mut v: ui.View<Msg>) {
                 }
                 v.button_styled("ldr", "LiDAR", btn_style(mut v, s.show_lidar), Msg.ToggleLidar)
                 v.button_styled("inf", "Infl", btn_style(mut v, s.show_inflation), Msg.ToggleInflation)
+                v.button_styled("cmap", "Costmap", btn_style(mut v, s.show_costmap), Msg.ToggleCostmap)
             }
         }
 
@@ -1195,6 +1283,8 @@ fn draw_workbench(s: AppState, mut v: ui.View<Msg>) {
                 v.button_styled("t_box", "+ Box", btn_style(mut v, s.tool is .AddBox), Msg.SetTool { tool: .AddBox })
                 v.button_styled("t_cyl", "+ Cylinder", btn_style(mut v, s.tool is .AddCylinder), Msg.SetTool { tool: .AddCylinder })
                 v.button_styled("t_sph", "+ KeepOut", btn_style(mut v, s.tool is .AddKeepOut), Msg.SetTool { tool: .AddKeepOut })
+                v.button_styled("t_hum", "+ Human", btn_style(mut v, s.tool is .AddHuman), Msg.SetTool { tool: .AddHuman })
+                v.button_styled("t_car", "+ Car", btn_style(mut v, s.tool is .AddCar), Msg.SetTool { tool: .AddCar })
                 v.button_styled("t_wp", "+ Waypoint", btn_style(mut v, s.tool is .AddWaypoint), Msg.SetTool { tool: .AddWaypoint })
                 v.button_styled("t_st", "Set Start", btn_style(mut v, s.tool is .SetStart), Msg.SetTool { tool: .SetStart })
                 v.button_styled("t_gl", "Set Goal", btn_style(mut v, s.tool is .SetGoal), Msg.SetTool { tool: .SetGoal })
@@ -1264,6 +1354,7 @@ fn draw_workbench(s: AppState, mut v: ui.View<Msg>) {
                                 s.selected_waypoint_idx,
                                 s.show_lidar,
                                 s.show_inflation,
+                                s.show_costmap,
                             )
                         }
                         v.on_drag { ev =>
@@ -1319,6 +1410,7 @@ fn draw_workbench(s: AppState, mut v: ui.View<Msg>) {
                                         s.selected_waypoint_idx,
                                         s.show_lidar,
                                         s.show_inflation,
+                                        s.show_costmap,
                                     )
                                 }
                                 v.on_drag { ev =>
@@ -1457,6 +1549,17 @@ fn draw_workbench(s: AppState, mut v: ui.View<Msg>) {
                         v.button_styled("pfid", fid_lbl, btn_style(mut v, s.scenario.sim.fidelity is .HighFidelity6Dof), Msg.ToggleFidelity)
                         stepper_row(mut v, "pwx", "Wind X (m/s)", fmt1(s.scenario.sim.wind_x), Msg.TuneWindX { delta: -0.5 }, Msg.TuneWindX { delta: 0.5 })
                         stepper_row(mut v, "pwy", "Wind Y (m/s)", fmt1(s.scenario.sim.wind_y), Msg.TuneWindY { delta: -0.5 }, Msg.TuneWindY { delta: 0.5 })
+                        v.label_styled("FAULT INJECTION", h_st)
+                        v.button_styled("fgps", if s.scenario.sim.faults.gps_dropout { "GPS Dropout: ON" } else { "GPS Dropout: OFF" }, btn_style(mut v, s.scenario.sim.faults.gps_dropout), Msg.ToggleGpsDropout)
+                        v.button_styled("fldr", if s.scenario.sim.faults.lidar_dropout { "LiDAR Dropout: ON" } else { "LiDAR Dropout: OFF" }, btn_style(mut v, s.scenario.sim.faults.lidar_dropout), Msg.ToggleLidarDropout)
+                        stepper_row(mut v, "fmd", "Motor Degrad", fmt1(s.scenario.sim.faults.motor_degradation), Msg.TuneMotorDegrad { delta: -0.1 }, Msg.TuneMotorDegrad { delta: 0.1 })
+                        stepper_row(mut v, "fwg", "Wind Gust", fmt1(s.scenario.sim.faults.wind_gust_amp), Msg.TuneWindGust { delta: -0.5 }, Msg.TuneWindGust { delta: 0.5 })
+                        v.label_styled("MONTE CARLO", h_st)
+                        v.button_styled("mc10", "Run Batch (10 Seeds)", btn_style(mut v, false), Msg.RunInAppBatch)
+                        if s.batch_summary is .Some(bs) {
+                            v.label_styled("Pass: ${bs.passed_runs}/${bs.seeds} | Col:${bs.total_collisions}", mono_st)
+                            v.label_styled("MeanT:${fmt1(bs.mean_time)}s WorstClr:${fmt1(bs.worst_min_clearance)}m", m_st)
+                        }
                         v.label_styled("Seed: ${s.scenario.sim.seed} | dt: ${s.scenario.sim.dt}s", mono_st)
                         v.label_styled("Live obstacle moves trigger LiDAR replans while playing.", m_st)
                     },
@@ -1482,6 +1585,11 @@ fn draw_workbench(s: AppState, mut v: ui.View<Msg>) {
                     v.label_styled("Col:${rep.total_collisions}", mono_st)
                     v.label_styled("Replans:${rep.total_replans}", mono_st)
                     v.label_styled("Effort:${fmt1(rep.total_control_effort)}", mono_st)
+                    if s.selected_agent_idx < s.world.agents.len() {
+                        let sel_rt = s.world.agents[s.selected_agent_idx]
+                        v.label_styled("Bat:${fmt1(sel_rt.battery.pct)}%", mono_st)
+                        v.label_styled("EKF:${fmt1(sel_rt.ekf.est_error)}m", mono_st)
+                    }
                     if s.world_b is .Some(wb) {
                         let rb = wb.report()
                         let cmp = compare_runs(rep, rb)

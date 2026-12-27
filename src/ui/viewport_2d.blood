@@ -142,6 +142,7 @@ pub fn draw_viewport_2d(
     selected_wp: Option<(u64, u64)>,
     show_lidar: bool,
     show_inflation: bool,
+    show_costmap: bool,
 ) {
     c.set_clip(bounds)
     fill_rect_2d(mut c, ui.canvas.Pt.new(0.0, 0.0), ui.canvas.Pt.new(bounds.w, bounds.h), COL_BG_CANVAS)
@@ -167,6 +168,30 @@ pub fn draw_viewport_2d(
     let wall_tr = tf.to_screen(room.width, room.depth)
     stroke_rect_2d(mut c, wall_bl, wall_tr, ui.canvas.StrokeStyle { width: 2.0, ink: COL_TEXT_MUTED })
 
+    // Costmap / Perceived Occupancy Grid overlay (strided to stay within triangle budget)
+    if show_costmap && world.agents.len() > 0u64 {
+        let g = world.agents[0u64].grid
+        let stride_x = if g.nx > 16u64 { g.nx / 16u64 } else { 1u64 }
+        let stride_y = if g.ny > 12u64 { g.ny / 12u64 } else { 1u64 }
+        let cm_ink = ui.Color { r: 0.96, g: 0.42, b: 0.16, a: 0.24 }
+        let iy = 0u64
+        while iy < g.ny {
+            let ix = 0u64
+            while ix < g.nx {
+                let top_z = g.cell_top_z[iy * g.nx + ix]
+                if top_z > 0.0 {
+                    let wx0 = ix.to_f64() * g.resolution
+                    let wy0 = iy.to_f64() * g.resolution
+                    let wx1 = wx0 + g.resolution * stride_x.to_f64()
+                    let wy1 = wy0 + g.resolution * stride_y.to_f64()
+                    fill_rect_2d(mut c, tf.to_screen(wx0, wy0), tf.to_screen(wx1, wy1), cm_ink)
+                }
+                ix = ix + stride_x
+            }
+            iy = iy + stride_y
+        }
+    }
+
     // Obstacles
     let inf_pad = if sc.agents.len() > 0u64 {
         sc.agents[0u64].radius + sc.agents[0u64].inflation_radius
@@ -180,13 +205,25 @@ pub fn draw_viewport_2d(
             .None => false,
         }
         let h_frac = std.f32.clamp((obs.height / std.f64.max(room.ceiling, 1.0)).to_f32(), 0.2, 1.0)
-        let base_fill = if !obs.known_at_start {
+        let base_fill = if obs.kind is .Human {
+            ui.Color { r: 0.94, g: 0.65, b: 0.18, a: 0.85 }
+        } else if obs.kind is .Car {
+            ui.Color { r: 0.22, g: 0.30, b: 0.42, a: 0.92 }
+        } else if obs.kind is .SpeedLimitZone {
+            ui.Color { r: 0.95, g: 0.72, b: 0.15, a: 0.18 }
+        } else if obs.kind is .NoFlyZone {
+            ui.Color { r: 0.90, g: 0.22, b: 0.35, a: 0.22 }
+        } else if !obs.known_at_start {
             ui.Color { r: 0.72, g: 0.45, b: 0.12, a: 0.65 }
         } else {
             ui.Color { r: 0.18 + h_frac * 0.18, g: 0.24 + h_frac * 0.12, b: 0.34 + h_frac * 0.16, a: 0.85 }
         }
         let border_ink = if is_sel {
             COL_CYAN
+        } else if obs.kind is .SpeedLimitZone {
+            COL_AMBER
+        } else if obs.kind is .NoFlyZone {
+            COL_ROSE
         } else if !obs.known_at_start {
             COL_AMBER
         } else {
@@ -374,6 +411,18 @@ pub fn draw_viewport_2d(
                 }
                 fill_circle_2d(mut c, vp, r_px * 0.35, COL_AMBER)
             },
+        }
+
+        // EKF covariance uncertainty ring when GPS degraded
+        if replay_frame is .None && ag.ekf.pos_std > 0.12 {
+            c.ring(
+                vp,
+                ag.ekf.pos_std.to_f32() * tf.scale,
+                0.0,
+                std.f32.TAU,
+                1.0,
+                ui.canvas.StrokeStyle { width: 1.4, ink: COL_ROSE, dash_period: 5.0, dash_duty: 0.5 },
+            )
         }
     }
     c.clear_clip()

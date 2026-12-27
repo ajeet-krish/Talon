@@ -193,6 +193,15 @@ pub enum PlannerStatus {
 }
 
 @derive(Copy, Eq, std.Json)
+pub enum ObstacleKind {
+    Generic,
+    Human,
+    Car,
+    NoFlyZone,
+    SpeedLimitZone,
+}
+
+@derive(Copy, Eq, std.Json)
 pub enum ObstacleShape {
     Box { width: f64, depth: f64 },
     Cylinder { radius: f64 },
@@ -202,6 +211,7 @@ pub enum ObstacleShape {
 @derive(Copy, Eq, std.Json)
 pub struct Obstacle {
     pub id: u64 = 1u64
+    pub kind: ObstacleKind = .Generic
     pub x: f64 = 0.0
     pub y: f64 = 0.0
     pub z_base: f64 = 0.0
@@ -210,6 +220,7 @@ pub struct Obstacle {
     pub known_at_start: bool = true
     pub vx: f64 = 0.0
     pub vy: f64 = 0.0
+    pub speed_limit: f64 = 0.8
 }
 
 @derive(std.Json)
@@ -244,6 +255,14 @@ pub struct AgentConfig {
 }
 
 @derive(Copy, Eq, std.Json)
+pub struct FaultConfig {
+    pub gps_dropout: bool = false
+    pub lidar_dropout: bool = false
+    pub motor_degradation: f64 = 0.0
+    pub wind_gust_amp: f64 = 0.0
+}
+
+@derive(Copy, Eq, std.Json)
 pub struct SimConfig {
     pub dt: f64 = 0.05
     pub max_time: f64 = 60.0
@@ -254,6 +273,7 @@ pub struct SimConfig {
     pub wind_x: f64 = 0.0
     pub wind_y: f64 = 0.0
     pub sensor_noise_std: f64 = 0.0
+    pub faults: FaultConfig = FaultConfig {}
 }
 
 @derive(std.Json)

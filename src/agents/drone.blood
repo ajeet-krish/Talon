@@ -20,45 +20,50 @@ pub fn step_drone(
     room_ceiling: f64,
 ) -> StepResult {
     let dt = sim_cfg.dt
+    let health = std.f64.clamp(1.0 - sim_cfg.faults.motor_degradation, 0.2, 1.0)
+    let max_h = cfg.max_linear_speed * health
+    let max_vz = cfg.max_vertical_speed * health
 
-    // Clamp horizontal velocity command magnitude to max_linear_speed
+    // Clamp horizontal velocity command magnitude to max_h
     let h_speed = std.f64.sqrt(cmd.vx * cmd.vx + cmd.vy * cmd.vy)
-    let scale_h = if h_speed > cfg.max_linear_speed && h_speed > 1e-9 {
-        cfg.max_linear_speed / h_speed
+    let scale_h = if h_speed > max_h && h_speed > 1e-9 {
+        max_h / h_speed
     } else {
         1.0
     }
     let req_vx = cmd.vx * scale_h
     let req_vy = cmd.vy * scale_h
-    let req_vz = std.f64.clamp(cmd.vz, -cfg.max_vertical_speed, cfg.max_vertical_speed)
+    let req_vz = std.f64.clamp(cmd.vz, -max_vz, max_vz)
     let req_w = std.f64.clamp(cmd.yaw_rate, -cfg.max_angular_speed, cfg.max_angular_speed)
 
     // Acceleration-limited velocity tracking
-    let max_dv = cfg.max_accel * dt
+    let max_dv = cfg.max_accel * health * dt
     let dvx = std.f64.clamp(req_vx - vel.vx, -max_dv, max_dv)
     let dvy = std.f64.clamp(req_vy - vel.vy, -max_dv, max_dv)
     let dvz = std.f64.clamp(req_vz - vel.vz, -max_dv, max_dv)
 
+    let gust_x = sim_cfg.faults.wind_gust_amp * std.f64.sin(pose.x * 0.7 + pose.y * 0.5)
+    let gust_y = sim_cfg.faults.wind_gust_amp * std.f64.cos(pose.y * 0.6 - pose.x * 0.4)
     let wind_ax = match sim_cfg.fidelity {
-        .FastDeterministic => 0.0,
-        .HighFidelity6Dof => (sim_cfg.wind_x - vel.vx * 0.08) * 0.35 * dt,
+        .FastDeterministic => gust_x * 0.25 * dt,
+        .HighFidelity6Dof => (sim_cfg.wind_x + gust_x - vel.vx * 0.08) * 0.35 * dt,
     }
     let wind_ay = match sim_cfg.fidelity {
-        .FastDeterministic => 0.0,
-        .HighFidelity6Dof => (sim_cfg.wind_y - vel.vy * 0.08) * 0.35 * dt,
+        .FastDeterministic => gust_y * 0.25 * dt,
+        .HighFidelity6Dof => (sim_cfg.wind_y + gust_y - vel.vy * 0.08) * 0.35 * dt,
     }
 
     let raw_vx = vel.vx + dvx + wind_ax
     let raw_vy = vel.vy + dvy + wind_ay
     let raw_h = std.f64.sqrt(raw_vx * raw_vx + raw_vy * raw_vy)
-    let clamp_h = if raw_h > cfg.max_linear_speed && raw_h > 1e-9 {
-        cfg.max_linear_speed / raw_h
+    let clamp_h = if raw_h > max_h && raw_h > 1e-9 {
+        max_h / raw_h
     } else {
         1.0
     }
     let next_vx = raw_vx * clamp_h
     let next_vy = raw_vy * clamp_h
-    let next_vz = std.f64.clamp(vel.vz + dvz, -cfg.max_vertical_speed, cfg.max_vertical_speed)
+    let next_vz = std.f64.clamp(vel.vz + dvz, -max_vz, max_vz)
     let next_yaw = wrap_to_pi(pose.yaw + req_w * dt)
 
     // Derive physical pitch/roll tilt from horizontal acceleration

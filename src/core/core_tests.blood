@@ -78,3 +78,41 @@ test "ground and drone speed bounds property" {
         g_ok && d_ok
     }
 }
+
+test "nofly and speed limit zone rules" {
+    let room = Room {
+        width: 20.0,
+        depth: 16.0,
+        ceiling: 6.0,
+        obstacles: [
+            Obstacle { id: 1u64, kind: .NoFlyZone, x: 5.0, y: 5.0, z_base: 0.0, height: 4.0, shape: .Cylinder { radius: 1.5 } },
+            Obstacle { id: 2u64, kind: .SpeedLimitZone, x: 10.0, y: 8.0, z_base: 0.0, height: 3.0, shape: .Box { width: 3.0, depth: 3.0 }, speed_limit: 0.7 },
+        ],
+    }
+    // NoFlyZone blocks drone, leaves ground rover clear
+    assert room_clearance(room, Vec3 { x: 5.0, y: 5.0, z: 2.0 }, 0.35, .AerialQuadrotor) < 0.0
+    assert room_clearance(room, Vec3 { x: 5.0, y: 5.0, z: 0.0 }, 0.35, .GroundDiffDrive) > 1.0
+    // SpeedLimitZone never blocks collision, but enforces speed limit inside box
+    assert room_clearance(room, Vec3 { x: 10.0, y: 8.0, z: 0.0 }, 0.35, .GroundDiffDrive) > 1.0
+    assert active_speed_limit(room, Vec3 { x: 10.0, y: 8.0, z: 0.0 }) is .Some(_)
+}
+
+test "ekf covariance grows under gps dropout and battery drains" {
+    let ekf = EkfState.from_pose(Pose { x: 2.0, y: 2.0, z: 1.5 })
+    let rng = Rng.new(77u64)
+    let healthy_cfg = SimConfig { dt: 0.05 }
+    let dropout_cfg = SimConfig { dt: 0.05, faults: FaultConfig { gps_dropout: true } }
+    for _k in 0..20u64 {
+        step_ekf(mut ekf, Pose { x: 2.0, y: 2.0, z: 1.5 }, Velocity { vx: 1.0 }, healthy_cfg, mut rng)
+    }
+    let std_healthy = ekf.pos_std
+    for _k in 0..40u64 {
+        step_ekf(mut ekf, Pose { x: 4.0, y: 2.0, z: 1.5 }, Velocity { vx: 1.0 }, dropout_cfg, mut rng)
+    }
+    assert ekf.pos_std > std_healthy
+
+    let bat = BatteryState.new(.AerialQuadrotor)
+    step_battery(mut bat, Velocity { vx: 2.0, vy: 1.0 }, .AerialQuadrotor, 10.0)
+    assert bat.energy_used_wh > 0.0
+    assert bat.pct < 100.0
+}

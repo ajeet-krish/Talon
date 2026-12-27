@@ -12,15 +12,15 @@ To eliminate the language-boundary drift common in multi-runtime robotics stacks
 
 | Headline Metric | Value |
 |---|---|
-| Implementation language | Blood `0.0.23` (zero `unsafe`, compile-time ownership, typed effects) |
+| Implementation language | Blood `0.0.24` (zero `unsafe`, compile-time ownership, typed effects) |
 | Native desktop + CLI binary | `1.9 MB` (`blood build talon.main --release`) |
-| WebAssembly browser module | `302 KB` (`talon_web.wasm`, `wasm32-unknown-unknown`) |
+| WebAssembly browser module | `322 KB` (`talon_web.wasm`, `wasm32-unknown-unknown`) |
 | Coordinate frame and units | SI meters (`m`, `m/s`, `rad`, `rad/s`), ENU Z-up (`+X` east, `+Y` north, `+Z` up) |
 | Fixed simulation timestep | `dt = 0.05 s` (`20 Hz` control and perception loop) |
 | Vehicle models | Differential-drive UGV (`GroundDiffDrive`) and 3D Quadrotor UAV (`AerialQuadrotor`) |
 | Global / local planners | `A*` (2D & 2.5D/3D), `Theta*`, seeded `RRT*`; `DWA`, `3D Reactive`, `ORCA` |
-| Benchmark suite pass rate | `6/6` scenarios (`0` collisions); `50/50` Monte Carlo runs (`10` seeds each) |
-| Automated verification | `23/23` tests passing (unit, scenario, CLI, UI state, `verify.property`) |
+| Benchmark suite pass rate | `7/7` scenarios (`0` collisions); `60/60` Monte Carlo runs (`10` seeds each) |
+| Automated verification | `26/26` tests passing (unit, scenario, EKF/battery, CLI, UI state, `verify.property`) |
 | Validation status | Solution-verified in simulation; not experimentally flight-tested |
 
 <p align="center"><em><strong>Table 1.</strong> Summary of system architecture, footprint, and verification metrics for Talon.</em></p>
@@ -89,6 +89,7 @@ All world coordinates use SI meters in an **ENU Z-up** frame (`+X` right, `+Y` f
 | `drone_keepout_clutter` | 1 UAV (`Theta*` + `Reactive3D`) | `22 x 16 x 6` | `2` KeepOutSpheres, `1` Cyl, `1` Box | 3D keep-out sphere avoidance and altitude navigation |
 | `unknown_obstacle_replan` | 1 UGV (`Theta*` + `DWA`) | `20 x 16 x 6` | `1` Unknown Box, `2` Cylinders | Mid-run LiDAR discovery triggering global replan |
 | `multi_agent_mixed` | 2 UGVs + 1 UAV (`Theta*` + `ORCA`) | `20 x 16 x 6` | `2` Cylinders | Crossing ground trajectories with aerial overflight |
+| `urban_dynamic_street` | 1 UGV + 1 UAV (`Theta*` + `ORCA`) | `22 x 16 x 6` | `1` Car, `1` Patrolling Human, `1` SpeedLimitZone | Dynamic pedestrian avoidance, parked car, and zone speed cap |
 
 <p align="center"><em><strong>Table 3.</strong> Built-in benchmark scenario specifications.</em></p>
 
@@ -104,6 +105,7 @@ All six scenarios were executed via the headless CLI (`blood run talon.main -- r
 | `drone_keepout_clutter` | `true` | `6.90` | `20.10` | `0.42` | `0` | `1` |
 | `unknown_obstacle_replan` | `true` | `8.90` | `16.60` | `0.71` | `0` | `7` |
 | `multi_agent_mixed` | `true` | `17.75` | `67.34` (sum) | `0.04` | `0` | `0` |
+| `urban_dynamic_street` | `true` | `11.30` | `33.37` (sum) | `0.35` | `0` | `0` |
 
 <p align="center"><em><strong>Table 4.</strong> Measured deterministic run metrics across all six built-in scenarios.</em></p>
 
@@ -131,14 +133,15 @@ Measured via `blood run talon.main -- batch <id> --seeds 10`:
 | `drone_overflight` | `10` | `10` | `0` | `100%` | `5.85` | `0.33` | `0` |
 | `unknown_obstacle_replan` | `10` | `10` | `0` | `100%` | `8.90` | `0.71` | `0` |
 | `multi_agent_mixed` | `10` | `10` | `0` | `100%` | `17.75` | `0.04` | `0` |
+| `urban_dynamic_street` | `10` | `10` | `0` | `100%` | `11.30` | `0.35` | `0` |
 
 <p align="center"><em><strong>Table 6.</strong> Ten-seed Monte Carlo regression results (50 total simulation runs, 0 collisions).</em></p>
 
 ### 4.5 Property-Based Verification and Known Limitations
 
 - **Property-Based Checks (`pkg/verify`):** `ground and drone speed bounds property` (`120` random command trials) verifies strict enforcement of `max_linear_speed`, `max_angular_speed`, `max_vertical_speed`, and room ceiling/floor bounds; `deterministic replay parity property` verifies identical final time, path length, collision count, and replan count across repeated runs.
-- **Automated Suite:** `blood test` executes `23` tests across core math, analytical 2D/3D collision, LiDAR perception, JSON round-trip, all `6` scenarios, multi-waypoint drone flight, CSV/Monte Carlo/A-B CLI, and UI workbench state (`23 passed, 0 failed`).
-- **Known Scope Limits (Planned Phase 4):** Current vehicle dynamics use acceleration-limited velocity kinematics (the `HighFidelity6Dof` wind/drag tier is active, while full rigid-body quaternion attitude PID, EKF state estimation, fault injection, battery energy budgets, costmap heatmap overlays, and human/vehicle dynamic obstacles are scheduled for Phase 4).
+- **Automated Suite:** `blood test` executes `26` tests across core math, analytical 2D/3D collision, LiDAR perception, EKF covariance & battery drain, JSON round-trip, all `7` scenarios, multi-waypoint drone flight, CSV/Monte Carlo/A-B CLI, and UI workbench state (`26 passed, 0 failed`).
+- **Subsystem Extensions (Phase 4):** Includes EKF state estimation with GPS dropout dead-reckoning, battery Wh energy budgets, live fault injection (`GPS Dropout`, `LiDAR Dropout`, `Motor Degradation`, `Wind Gust`), `Human` / `Car` / `NoFlyZone` / `SpeedLimitZone` entities, 2D perceived costmap overlay, and an in-app 10-seed Monte Carlo runner.
 
 ---
 

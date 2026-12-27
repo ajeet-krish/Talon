@@ -41,6 +41,12 @@ fn box_2d_signed_dist(px: f64, py: f64, cx: f64, cy: f64, w: f64, d: f64) -> f64
 /// Signed clearance from an agent sphere/circle at `pos` with `radius` to a single obstacle.
 /// Positive means clear; negative means colliding.
 pub fn obstacle_clearance(obs: Obstacle, pos: Vec3, radius: f64, kind: AgentKind) -> f64 {
+    if obs.kind is .SpeedLimitZone {
+        return 100.0
+    }
+    if (obs.kind is .NoFlyZone) && (kind is .GroundDiffDrive) {
+        return 100.0
+    }
     match obs.shape {
         .Box { width, depth } => {
             let d_xy = box_2d_signed_dist(pos.x, pos.y, obs.x, obs.y, width, depth)
@@ -91,6 +97,26 @@ pub fn obstacle_clearance(obs: Obstacle, pos: Vec3, radius: f64, kind: AgentKind
             }
         },
     }
+}
+
+pub fn active_speed_limit(room: Room, pos: Vec3) -> Option<f64> {
+    let limit: Option<f64> = .None
+    for obs in room.obstacles {
+        if obs.kind is .SpeedLimitZone {
+            let inside = match obs.shape {
+                .Box { width, depth } => box_2d_signed_dist(pos.x, pos.y, obs.x, obs.y, width, depth) <= 0.0,
+                .Cylinder { radius } => Vec2.dist(Vec2.new(pos.x, pos.y), Vec2.new(obs.x, obs.y)) <= radius,
+                .KeepOutSphere { radius } => Vec2.dist(Vec2.new(pos.x, pos.y), Vec2.new(obs.x, obs.y)) <= radius,
+            }
+            if inside {
+                limit = match limit {
+                    .Some(prev) => .Some(std.f64.min(prev, obs.speed_limit)),
+                    .None => .Some(obs.speed_limit),
+                }
+            }
+        }
+    }
+    limit
 }
 
 /// Minimum signed clearance across room boundaries and all obstacles.

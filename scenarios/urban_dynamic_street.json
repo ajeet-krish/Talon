@@ -1,0 +1,154 @@
+{
+  "id": "urban_dynamic_street",
+  "title": "Urban: Dynamic Street",
+  "description": "Patrolling pedestrian, parked car, speed-limit zone, and mixed UGV/UAV traffic.",
+  "room": {
+    "width": 22.0,
+    "depth": 16.0,
+    "ceiling": 6.0,
+    "obstacles": [
+      {
+        "id": 1,
+        "kind": "Car",
+        "x": 9.0,
+        "y": 11.0,
+        "z_base": 0.0,
+        "height": 1.5,
+        "shape": {
+          "Box": {
+            "width": 4.2,
+            "depth": 1.8
+          }
+        },
+        "known_at_start": true,
+        "vx": 0.0,
+        "vy": 0.0,
+        "speed_limit": 0.8
+      },
+      {
+        "id": 2,
+        "kind": "Human",
+        "x": 13.0,
+        "y": 5.0,
+        "z_base": 0.0,
+        "height": 1.75,
+        "shape": {
+          "Cylinder": {
+            "radius": 0.4
+          }
+        },
+        "known_at_start": true,
+        "vx": 0.0,
+        "vy": 1.1,
+        "speed_limit": 0.8
+      },
+      {
+        "id": 3,
+        "kind": "SpeedLimitZone",
+        "x": 11.0,
+        "y": 4.0,
+        "z_base": 0.0,
+        "height": 3.0,
+        "shape": {
+          "Box": {
+            "width": 4.0,
+            "depth": 4.0
+          }
+        },
+        "known_at_start": true,
+        "vx": 0.0,
+        "vy": 0.0,
+        "speed_limit": 0.9
+      }
+    ]
+  },
+  "agents": [
+    {
+      "id": 1,
+      "name": "courier_ugv",
+      "kind": "GroundDiffDrive",
+      "start": {
+        "x": 2.5,
+        "y": 4.0,
+        "z": 0.0,
+        "yaw": 0.0,
+        "pitch": 0.0,
+        "roll": 0.0
+      },
+      "waypoints": [],
+      "goal": {
+        "x": 19.5,
+        "y": 4.0,
+        "z": 0.0,
+        "yaw": 0.0,
+        "pitch": 0.0,
+        "roll": 0.0
+      },
+      "radius": 0.35,
+      "height": 0.4,
+      "max_linear_speed": 2.0,
+      "max_angular_speed": 2.5,
+      "max_vertical_speed": 1.5,
+      "max_accel": 4.0,
+      "sensor_range": 8.0,
+      "sensor_rays": 36,
+      "inflation_radius": 0.25,
+      "global_planner": "ThetaStar",
+      "local_avoidance": "Dwa",
+      "use_orca": true,
+      "goal_tolerance": 0.35
+    },
+    {
+      "id": 2,
+      "name": "scout_uav",
+      "kind": "AerialQuadrotor",
+      "start": {
+        "x": 2.5,
+        "y": 11.0,
+        "z": 2.2,
+        "yaw": 0.0,
+        "pitch": 0.0,
+        "roll": 0.0
+      },
+      "waypoints": [],
+      "goal": {
+        "x": 19.5,
+        "y": 11.0,
+        "z": 2.2,
+        "yaw": 0.0,
+        "pitch": 0.0,
+        "roll": 0.0
+      },
+      "radius": 0.35,
+      "height": 0.4,
+      "max_linear_speed": 3.0,
+      "max_angular_speed": 2.5,
+      "max_vertical_speed": 1.5,
+      "max_accel": 4.0,
+      "sensor_range": 8.0,
+      "sensor_rays": 36,
+      "inflation_radius": 0.25,
+      "global_planner": "ThetaStar",
+      "local_avoidance": "Reactive3D",
+      "use_orca": true,
+      "goal_tolerance": 0.35
+    }
+  ],
+  "sim": {
+    "dt": 0.05,
+    "max_time": 60.0,
+    "grid_resolution": 0.4,
+    "z_resolution": 0.6,
+    "seed": 42,
+    "fidelity": "FastDeterministic",
+    "wind_x": 0.0,
+    "wind_y": 0.0,
+    "sensor_noise_std": 0.0,
+    "faults": {
+      "gps_dropout": false,
+      "lidar_dropout": false,
+      "motor_degradation": 0.0,
+      "wind_gust_amp": 0.0
+    }
+  }
+}

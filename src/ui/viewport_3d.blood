@@ -166,12 +166,20 @@ pub fn draw_viewport_3d(
             .Some(si) => si == idx,
             .None => false,
         }
-        let fill = if !obs.known_at_start {
+        let fill = if obs.kind is .Human {
+            ui.Color { r: 0.94, g: 0.65, b: 0.18, a: 0.78 }
+        } else if obs.kind is .Car {
+            ui.Color { r: 0.25, g: 0.34, b: 0.48, a: 0.85 }
+        } else if obs.kind is .SpeedLimitZone {
+            ui.Color { r: 0.95, g: 0.72, b: 0.15, a: 0.18 }
+        } else if obs.kind is .NoFlyZone {
+            ui.Color { r: 0.90, g: 0.22, b: 0.35, a: 0.22 }
+        } else if !obs.known_at_start {
             ui.Color { r: 0.72, g: 0.45, b: 0.12, a: 0.55 }
         } else {
             ui.Color { r: 0.24, g: 0.32, b: 0.46, a: 0.65 }
         }
-        let edge = if is_sel { COL_CYAN } else if !obs.known_at_start { COL_AMBER } else { COL_TEXT_MUTED }
+        let edge = if is_sel { COL_CYAN } else if obs.kind is .NoFlyZone { COL_ROSE } else if !obs.known_at_start || (obs.kind is .SpeedLimitZone) { COL_AMBER } else { COL_TEXT_MUTED }
         match obs.shape {
             .Box { width, depth } => draw_box_3d(mut c, vp, bounds, obs, width, depth, fill, edge),
             .Cylinder { radius } => draw_cylinder_3d(mut c, vp, bounds, obs, radius, fill, edge),

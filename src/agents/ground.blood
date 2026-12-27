@@ -23,17 +23,20 @@ pub fn step_ground(
     sim_cfg: SimConfig,
 ) -> StepResult {
     let dt = sim_cfg.dt
-    let target_v = std.f64.clamp(cmd.v, -cfg.max_linear_speed * 0.5, cfg.max_linear_speed)
-    let target_w = std.f64.clamp(cmd.omega, -cfg.max_angular_speed, cfg.max_angular_speed)
+    let health = std.f64.clamp(1.0 - sim_cfg.faults.motor_degradation, 0.2, 1.0)
+    let max_v = cfg.max_linear_speed * health
+    let max_w = cfg.max_angular_speed * health
+    let target_v = std.f64.clamp(cmd.v, -max_v * 0.5, max_v)
+    let target_w = std.f64.clamp(cmd.omega, -max_w, max_w)
 
     let cur_v = Velocity.speed_2d(vel)
-    let max_dv = cfg.max_accel * dt
+    let max_dv = cfg.max_accel * health * dt
     let dv = std.f64.clamp(target_v - cur_v, -max_dv, max_dv)
-    let next_v = std.f64.clamp(cur_v + dv, -cfg.max_linear_speed * 0.5, cfg.max_linear_speed)
+    let next_v = std.f64.clamp(cur_v + dv, -max_v * 0.5, max_v)
 
-    let max_dw = (cfg.max_accel * 2.5) * dt
+    let max_dw = (cfg.max_accel * 2.5 * health) * dt
     let dw = std.f64.clamp(target_w - vel.omega_z, -max_dw, max_dw)
-    let next_w = std.f64.clamp(vel.omega_z + dw, -cfg.max_angular_speed, cfg.max_angular_speed)
+    let next_w = std.f64.clamp(vel.omega_z + dw, -max_w, max_w)
 
     let mid_yaw = wrap_to_pi(pose.yaw + 0.5 * next_w * dt)
     let next_yaw = wrap_to_pi(pose.yaw + next_w * dt)

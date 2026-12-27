@@ -9,6 +9,7 @@
     "obstacles": [
       {
         "id": 1,
+        "kind": "Generic",
         "x": 10.0,
         "y": 3.5,
         "z_base": 0.0,
@@ -21,10 +22,12 @@
         },
         "known_at_start": true,
         "vx": 0.0,
-        "vy": 0.0
+        "vy": 0.0,
+        "speed_limit": 0.8
       },
       {
         "id": 2,
+        "kind": "Generic",
         "x": 10.0,
         "y": 12.5,
         "z_base": 0.0,
@@ -37,10 +40,12 @@
         },
         "known_at_start": true,
         "vx": 0.0,
-        "vy": 0.0
+        "vy": 0.0,
+        "speed_limit": 0.8
       },
       {
         "id": 3,
+        "kind": "Generic",
         "x": 5.5,
         "y": 5.5,
         "z_base": 0.0,
@@ -52,10 +57,12 @@
         },
         "known_at_start": true,
         "vx": 0.0,
-        "vy": 0.0
+        "vy": 0.0,
+        "speed_limit": 0.8
       },
       {
         "id": 4,
+        "kind": "Generic",
         "x": 14.5,
         "y": 10.5,
         "z_base": 0.0,
@@ -67,7 +74,8 @@
         },
         "known_at_start": true,
         "vx": 0.0,
-        "vy": 0.0
+        "vy": 0.0,
+        "speed_limit": 0.8
       }
     ]
   },
@@ -84,6 +92,7 @@
         "pitch": 0.0,
         "roll": 0.0
       },
+      "waypoints": [],
       "goal": {
         "x": 17.5,
         "y": 12.5,
@@ -116,6 +125,12 @@
     "fidelity": "FastDeterministic",
     "wind_x": 0.0,
     "wind_y": 0.0,
-    "sensor_noise_std": 0.0
+    "sensor_noise_std": 0.0,
+    "faults": {
+      "gps_dropout": false,
+      "lidar_dropout": false,
+      "motor_degradation": 0.0,
+      "wind_gust_amp": 0.0
+    }
   }
 }

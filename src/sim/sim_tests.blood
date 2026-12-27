@@ -107,3 +107,11 @@ test "multi waypoint drone mission" {
     assert rep.total_collisions == 0u64
     assert rep.total_path_length > 20.0
 }
+
+test "scenario 7: urban dynamic street" {
+    let w = SimWorld.new(scenario_urban_dynamic_street())
+    w.run_to_completion()
+    let rep = w.report()
+    assert rep.all_goals_reached
+    assert rep.total_collisions == 0u64
+}

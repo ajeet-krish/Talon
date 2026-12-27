@@ -1,0 +1,71 @@
+namespace talon
+
+@derive(Copy, Eq)
+pub struct EkfState {
+    pub est_x: f64 = 0.0
+    pub est_y: f64 = 0.0
+    pub est_z: f64 = 0.0
+    pub est_yaw: f64 = 0.0
+    pub pos_std: f64 = 0.05
+    pub est_error: f64 = 0.0
+    pub max_error: f64 = 0.0
+}
+
+pub fn EkfState.from_pose(p: Pose) -> EkfState {
+    EkfState {
+        est_x: p.x,
+        est_y: p.y,
+        est_z: p.z,
+        est_yaw: p.yaw,
+        pos_std: 0.05,
+        est_error: 0.0,
+        max_error: 0.0,
+    }
+}
+
+/// Propagates EKF state estimate via IMU/odometry prediction and optional GPS update.
+/// Under `gps_dropout == true`, covariance grows monotonically (dead reckoning).
+pub fn step_ekf(
+    mut ekf: EkfState,
+    true_pose: Pose,
+    true_vel: Velocity,
+    sim_cfg: SimConfig,
+    mut rng: Rng,
+) {
+    let dt = sim_cfg.dt
+    let drift_noise = if sim_cfg.faults.gps_dropout { 0.35 } else { 0.06 }
+    let nx = (rng.next_f64() - 0.5) * drift_noise * dt
+    let ny = (rng.next_f64() - 0.5) * drift_noise * dt
+    let nz = (rng.next_f64() - 0.5) * drift_noise * 0.4 * dt
+
+    // Prediction step
+    ekf.est_x = ekf.est_x + true_vel.vx * dt + nx
+    ekf.est_y = ekf.est_y + true_vel.vy * dt + ny
+    ekf.est_z = ekf.est_z + true_vel.vz * dt + nz
+    ekf.est_yaw = wrap_to_pi(ekf.est_yaw + true_vel.omega_z * dt)
+
+    let p_var = ekf.pos_std * ekf.pos_std + (0.18 * dt)
+    if sim_cfg.faults.gps_dropout {
+        ekf.pos_std = std.f64.min(std.f64.sqrt(p_var), 3.5)
+    } else {
+        // Kalman measurement update toward GPS observation (R = 0.04^2)
+        let r_var = 0.0016
+        let k_gain = p_var / (p_var + r_var)
+        let meas_x = true_pose.x + (rng.next_f64() - 0.5) * 0.04
+        let meas_y = true_pose.y + (rng.next_f64() - 0.5) * 0.04
+        let meas_z = true_pose.z + (rng.next_f64() - 0.5) * 0.04
+        ekf.est_x = ekf.est_x + k_gain * (meas_x - ekf.est_x)
+        ekf.est_y = ekf.est_y + k_gain * (meas_y - ekf.est_y)
+        ekf.est_z = ekf.est_z + k_gain * (meas_z - ekf.est_z)
+        ekf.est_yaw = true_pose.yaw
+        ekf.pos_std = std.f64.sqrt((1.0 - k_gain) * p_var)
+    }
+
+    ekf.est_error = Vec3.dist(
+        Vec3.new(ekf.est_x, ekf.est_y, ekf.est_z),
+        Pose.pos(true_pose),
+    )
+    if ekf.est_error > ekf.max_error {
+        ekf.max_error = ekf.est_error
+    }
+}

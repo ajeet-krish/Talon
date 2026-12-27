@@ -201,6 +201,48 @@ pub fn scenario_multi_agent_mixed() -> Scenario {
     }
 }
 
+pub fn scenario_urban_dynamic_street() -> Scenario {
+    Scenario {
+        id: "urban_dynamic_street",
+        title: "Urban: Dynamic Street",
+        description: "Patrolling pedestrian, parked car, speed-limit zone, and mixed UGV/UAV traffic.",
+        room: Room {
+            width: 22.0,
+            depth: 16.0,
+            ceiling: 6.0,
+            obstacles: [
+                Obstacle { id: 1u64, kind: .Car, x: 9.0, y: 11.0, z_base: 0.0, height: 1.5, shape: .Box { width: 4.2, depth: 1.8 }, known_at_start: true },
+                Obstacle { id: 2u64, kind: .Human, x: 13.0, y: 5.0, z_base: 0.0, height: 1.75, shape: .Cylinder { radius: 0.4 }, known_at_start: true, vx: 0.0, vy: 1.1 },
+                Obstacle { id: 3u64, kind: .SpeedLimitZone, x: 11.0, y: 4.0, z_base: 0.0, height: 3.0, shape: .Box { width: 4.0, depth: 4.0 }, known_at_start: true, speed_limit: 0.9 },
+            ],
+        },
+        agents: [
+            AgentConfig {
+                id: 1u64,
+                name: "courier_ugv",
+                kind: .GroundDiffDrive,
+                start: Pose { x: 2.5, y: 4.0, z: 0.0, yaw: 0.0 },
+                goal: Pose { x: 19.5, y: 4.0, z: 0.0, yaw: 0.0 },
+                global_planner: .ThetaStar,
+                local_avoidance: .Dwa,
+                use_orca: true,
+            },
+            AgentConfig {
+                id: 2u64,
+                name: "scout_uav",
+                kind: .AerialQuadrotor,
+                start: Pose { x: 2.5, y: 11.0, z: 2.2, yaw: 0.0 },
+                goal: Pose { x: 19.5, y: 11.0, z: 2.2, yaw: 0.0 },
+                max_linear_speed: 3.0,
+                global_planner: .ThetaStar,
+                local_avoidance: .Reactive3D,
+                use_orca: true,
+            },
+        ],
+        sim: SimConfig {},
+    }
+}
+
 pub fn builtin_scenarios() -> Vec<Scenario> {
     [
         scenario_ground_empty_room(),
@@ -209,5 +251,6 @@ pub fn builtin_scenarios() -> Vec<Scenario> {
         scenario_drone_keepout_clutter(),
         scenario_unknown_obstacle_replan(),
         scenario_multi_agent_mixed(),
+        scenario_urban_dynamic_street(),
     ]
 }
