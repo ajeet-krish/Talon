@@ -623,7 +623,7 @@
     </div>
 
     <div class="top-cluster">
-      <button id="btn-play" class="active">Play</button>
+      <button id="btn-play">Play</button>
       <button id="btn-step">Step</button>
       <button id="btn-reset">Reset</button>
       <button id="btn-speed">
@@ -802,6 +802,7 @@
     let undoStack = [];
     let simOut = null;
     let simTimer = null;
+    let lastLiveSimMs = 0;
     let previewPaths = [];
     let frameIdx = 0;
     let playing = false;
@@ -832,22 +833,28 @@
     }
 
     function callWithStr(fnName, strArg, extraArg) {
-      const mem = new Uint8Array(wasm.memory.buffer);
-      const bytes = strArg ? enc.encode(strArg) : new Uint8Array(0);
-      mem.set(bytes, inPtr);
-      let written = 0;
-      if (extraArg !== undefined) {
-        written = wasm[fnName](inPtr, bytes.length, BigInt(extraArg), outPtr, OUT_CAP);
-      } else if (strArg !== null) {
-        written = wasm[fnName](inPtr, bytes.length, outPtr, OUT_CAP);
-      } else {
-        written = wasm[fnName](outPtr, OUT_CAP);
+      try {
+        const mem = new Uint8Array(wasm.memory.buffer);
+        const bytes = strArg ? enc.encode(strArg) : new Uint8Array(0);
+        mem.set(bytes, inPtr);
+        let written = 0;
+        if (extraArg !== undefined) {
+          written = wasm[fnName](inPtr, bytes.length, BigInt(extraArg), outPtr, OUT_CAP);
+        } else if (strArg !== null) {
+          written = wasm[fnName](inPtr, bytes.length, outPtr, OUT_CAP);
+        } else {
+          written = wasm[fnName](outPtr, OUT_CAP);
+        }
+        if (!written) return null;
+        return JSON.parse(dec.decode(new Uint8Array(wasm.memory.buffer, outPtr, written)));
+      } catch (err) {
+        console.error("Talon WASM error:", fnName, err);
+        return null;
       }
-      if (!written) return null;
-      return JSON.parse(dec.decode(new Uint8Array(wasm.memory.buffer, outPtr, written)));
     }
 
     function runSimulation() {
+      lastLiveSimMs = performance.now();
       simOut = callWithStr("talon_web_simulate", JSON.stringify(scenario));
       if (!simOut) return;
       previewPaths = simOut.paths;
@@ -858,6 +865,19 @@
       updateMetrics();
       renderInspector();
       drawCharts();
+    }
+
+    function scheduleLiveSim() {
+      const now = performance.now();
+      if (now - lastLiveSimMs >= 40) {
+        if (simTimer) { clearTimeout(simTimer); simTimer = null; }
+        runSimulation();
+      } else if (!simTimer) {
+        simTimer = setTimeout(() => {
+          simTimer = null;
+          runSimulation();
+        }, 40);
+      }
     }
 
     function refreshNowAndScheduleSim() {
@@ -1301,8 +1321,8 @@
         ctx.font = "10px 'JetBrains Mono', monospace";
         ctx.fillText(`max ${maxV.toFixed(2)} ${unit}`, 6, 12);
       };
-      const vels = simOut.frames.map((f) => f.agents[0] ? Math.hypot(f.agents[0].vx || 0, f.agents[0].vy || 0) : 0);
-      const clrs = simOut.frames.map((f) => f.agents[0] && f.agents[0].clearance !== undefined ? f.agents[0].clearance : simOut.report.min_clearance);
+      const vels = simOut.frames.map((f) => f.agents[0] ? (f.agents[0].speed || 0) : 0);
+      const clrs = simOut.frames.map((f) => f.agents[0] && f.agents[0].clear !== undefined ? f.agents[0].clear : simOut.report.min_clearance);
       drawSpark("chart-vel", vels, "#3B82F6", "m/s");
       drawSpark("chart-clr", clrs, "#10B981", "m");
     }
@@ -1672,6 +1692,8 @@
       currentScenarioIdx = idx;
       scenario = JSON.parse(JSON.stringify(scenarios[idx]));
       undoStack = [];
+      simOut = null;
+      previewPaths = [];
       cam.tx = scenario.room.width * 0.5;
       cam.ty = scenario.room.depth * 0.5;
       selectedObs = -1;
@@ -1776,15 +1798,21 @@
         })));
       };
 
+      function setPlayingUI(isPlay) {
+        playing = isPlay;
+        const pb = document.getElementById("btn-play");
+        pb.textContent = playing ? "Pause" : "Play";
+        pb.classList.toggle("active", playing);
+      }
+
       document.getElementById("btn-play").onclick = () => {
-        playing = !playing;
-        if (playing && simOut && frameIdx >= simOut.frames.length - 1) frameIdx = 0;
-        document.getElementById("btn-play").textContent = playing ? "Pause" : "Play";
+        const next = !playing;
+        if (next && simOut && frameIdx >= simOut.frames.length - 1) frameIdx = 0;
+        setPlayingUI(next);
       };
 
       document.getElementById("btn-step").onclick = () => {
-        playing = false;
-        document.getElementById("btn-play").textContent = "Play";
+        setPlayingUI(false);
         if (simOut && simOut.frames.length > 0) {
           frameIdx = (frameIdx + 1) % simOut.frames.length;
           document.getElementById("scrubber").value = frameIdx;
@@ -1794,8 +1822,7 @@
       };
 
       document.getElementById("btn-reset").onclick = () => {
-        playing = false;
-        document.getElementById("btn-play").textContent = "Play";
+        setPlayingUI(false);
         runSimulation();
       };
 
@@ -2044,11 +2071,16 @@
           scenario.agents[0].goal.y = sy;
         }
         updatePreviewOnly();
+        scheduleLiveSim();
         renderInspector();
       });
 
       window.addEventListener("pointerup", () => {
-        if (dragTarget) { dragTarget = null; runSimulation(); }
+        if (dragTarget) {
+          dragTarget = null;
+          if (simTimer) { clearTimeout(simTimer); simTimer = null; }
+          runSimulation();
+        }
         drag3d = null;
       });
 
@@ -2091,8 +2123,7 @@
       }, { passive: false });
 
       document.getElementById("scrubber").addEventListener("input", (e) => {
-        playing = false;
-        document.getElementById("btn-play").textContent = "Play";
+        setPlayingUI(false);
         frameIdx = parseInt(e.target.value, 10) || 0;
         updateMetrics();
         drawCharts();
@@ -2108,7 +2139,9 @@
         drawCharts();
         if (frameIdx >= simOut.frames.length - 1) {
           playing = false;
-          document.getElementById("btn-play").textContent = "Play";
+          const pb = document.getElementById("btn-play");
+          pb.textContent = "Play";
+          pb.classList.remove("active");
         }
       }
       if (scenario) {
@@ -2123,11 +2156,9 @@
       const bytes = await resp.arrayBuffer();
       const { instance } = await WebAssembly.instantiate(bytes, { env: {} });
       wasm = instance.exports;
-      const oldPages = wasm.memory.buffer.byteLength / 65536;
-      wasm.memory.grow(32);
-      memBase = oldPages * 65536;
-      inPtr = memBase;
-      outPtr = memBase + 262144;
+      inPtr = wasm.blood_alloc(262144, 8);
+      outPtr = wasm.blood_alloc(OUT_CAP, 8);
+      if (!inPtr || !outPtr) throw new Error("blood_alloc failed");
 
       scenarios = callWithStr("talon_web_list", null);
       setupInteractions();
