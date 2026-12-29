@@ -4,10 +4,10 @@
 
 Talon is a deterministic robotics and drone autonomy simulator for designing, testing, and verifying navigation stacks across shared indoor and urban environments. It pairs differential-drive ground vehicles and 3D quadrotors with onboard LiDAR perception, 2.5D height-aware mapping, EKF state estimation, and selectable global/local planners, all inside an interactive 2D/3D engineering workbench.
 
-> **Interactive Browser Demo:** Try the live workbench directly in your browser at **[ajeet-krish.github.io/Talon](https://ajeet-krish.github.io/Talon/)** (compiled from the exact same simulation kernel as the native desktop app and headless CLI).
+> **Interactive Browser Demo:** [ajeet-krish.github.io/Talon](https://ajeet-krish.github.io/Talon/)
 
-![Talon 2D/3D Autonomy Workbench](docs/images/talon-workbench-hero.png)
-*Screenshot placeholder: Capture the split 2D/3D desktop workbench showing a multi-agent or cluttered 3D mission with planned trajectories, LiDAR rays, and live telemetry panels (`docs/images/talon-workbench-hero.png`).*
+![Talon 2D/3D Autonomy Workbench](docs/images/talon-workbench-hero.jpg)
+*Full split 2D/3D Talon workbench running the `Narrow Passage` scenario with the left docked inspector, live trajectory playback, and bottom telemetry strip.*
 
 ---
 
@@ -36,16 +36,13 @@ Talon is a deterministic robotics and drone autonomy simulator for designing, te
 - **3D Quadrotor UAV:** Models full 3D pose `(x, y, z, yaw, pitch, roll)` with horizontal speed clamping (`3.0 m/s` default), climb/descent rate limits (`1.5` to `1.8 m/s`), acceleration-derived pitch/roll tilt, battery energy consumption (`Wh`), and toggleable 6-DOF wind disturbances (`wind_x`, `wind_y`).
 - **Exact Signed-Distance Clearance:** Computes analytical clearance against room boundaries, boxes, cylinders, and 3D spherical keep-out zones. Ground rovers evaluate 2D footprints, while quadrotors evaluate full 3D clearance so they can climb over low barriers instead of taking wide lateral detours.
 
-![3D Drone Overflight and Keep-Out Avoidance](docs/images/drone-3d-overflight.png)
-*Screenshot placeholder: Capture the 3D viewport during `drone_overflight` or `drone_keepout_clutter`, highlighting vertical climb over a low barrier or routing around 3D spherical keep-out zones (`docs/images/drone-3d-overflight.png`).*
+![2D and 3D Multi-Waypoint Mission with Planned and Actual Trajectories](docs/images/talon-2d-3d-mission.jpg)
+*Multi-waypoint mission routing around 3D cylinders, boxes, keep-out spheres, vehicles, and pedestrians with synchronized 2D planned (dashed blue) and executed (solid green) trajectories.*
 
 ### 2. Onboard LiDAR Perception & Dynamic Replanning
 
 - **Simulated LiDAR & 2.5D Occupancy Mapping:** Each vehicle casts `36` configurable rays up to `6.0` to `8.0 m` against true world geometry. Known static obstacles initialize the perceived map, while unmapped or relocated obstacles update cell heights (`cell_top_z`) dynamically upon detection.
 - **Mid-Run Global Replanning:** When newly sensed obstacles block the active path, the replan manager triggers a fresh global solve from the vehicle's current pose, allowing safe recovery in unknown or changing environments.
-
-![Onboard LiDAR Discovery and Mid-Run Replanning](docs/images/lidar-unknown-replan.png)
-*Screenshot placeholder: Capture the 2D map with the perceived costmap overlay and LiDAR rays detecting an unmapped obstacle mid-run in `unknown_obstacle_replan` or `urban_dynamic_street` (`docs/images/lidar-unknown-replan.png`).*
 
 ### 3. Motion Planning & Multi-Agent Separation
 
@@ -56,9 +53,6 @@ Talon is a deterministic robotics and drone autonomy simulator for designing, te
 
 - **EKF & Fault Resilience:** Includes an Extended Kalman Filter with GPS-dropout dead-reckoning, battery `Wh` energy budgets, and live fault injection (`GPS Dropout`, `LiDAR Dropout`, `Motor Degradation`, `Wind Gust`), alongside dynamic `Human`, `Car`, `NoFlyZone`, and `SpeedLimitZone` entities.
 - **Interactive GNC Workbench:** Drag obstacles and waypoints directly on the 2D map with live path previews, resize geometry from corners, compare two global planners side-by-side (`A/B` overlay), inspect live `SPEED` and `CLEARANCE` strip charts, run 10-seed Monte Carlo sweeps in-app, and scrub through deterministic replay timelines.
-
-![Telemetry Charts and A/B Planner Comparison](docs/images/telemetry-ab-compare.png)
-*Screenshot placeholder: Capture the live `SPEED` and `CLEARANCE` strip charts alongside an A/B planner overlay (`A*` vs `Theta*` or `RRT*`) or active fault-injection controls (`docs/images/telemetry-ab-compare.png`).*
 
 ---
 
